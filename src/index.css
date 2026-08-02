@@ -1,0 +1,24 @@
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: #000;
+}
+
+.spatial-photo {
+  block-size: 100dvh;
+  inline-size: 100%;
+  overflow: hidden;
+}
+
+/* Full height, width derived from the photo's own aspect, centred on the page.
+   The canvas matching the photo is what keeps the mesh edges out of frame. */
+.spatial-mesh {
+  block-size: 100dvh;
+  margin-inline: auto;
+  overflow: hidden;
+}
