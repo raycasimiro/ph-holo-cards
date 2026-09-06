@@ -406,21 +406,42 @@ export function CardGallery({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeId, collapse]);
 
+  // Lock the page while a card is out. `overflow: hidden` alone is enough on
+  // desktop and Android, but iOS Safari ignores it for touch — pinning the body
+  // with position:fixed is the only reliable way to stop the underlying page
+  // from scrolling behind the modal there.
   useEffect(() => {
     if (!activeId) {
       return;
     }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Tab") {
-        event.preventDefault();
-        collapse();
-      }
+    const root = document.documentElement;
+    const body = document.body;
+    const gutter = window.innerWidth - root.clientWidth;
+    const scrollY = window.scrollY;
+
+    const previousRootOverflow = root.style.overflow;
+    const previousRootPadding = root.style.paddingRight;
+    const previousBodyPosition = body.style.position;
+    const previousBodyTop = body.style.top;
+    const previousBodyWidth = body.style.width;
+
+    root.style.overflow = "hidden";
+    if (gutter > 0) {
+      root.style.paddingRight = `${gutter}px`;
+    }
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+
+    return () => {
+      root.style.overflow = previousRootOverflow;
+      root.style.paddingRight = previousRootPadding;
+      body.style.position = previousBodyPosition;
+      body.style.top = previousBodyTop;
+      body.style.width = previousBodyWidth;
+      window.scrollTo(0, scrollY);
     };
-
-    window.addEventListener("keydown", onKeyDown);
-
-    return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeId]);
 
   const active = cards.find((card) => card.id === activeId) ?? null;
@@ -514,14 +535,14 @@ export function CardGallery({
           </Canvas>
 
           <div
-            className="group absolute inset-0 grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none [--column-height:min(75dvh,calc(50vw*3.5/2.5),39.6rem)] grid-cols-[auto_clamp(14rem,22vw,20rem)] justify-center max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:justify-stretch max-md:items-stretch max-md:gap-6 max-md:py-10 max-md:px-5"
+            className="group absolute inset-0 grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none [--column-height:min(75svh,calc(50vw*3.5/2.5),39.6rem)] grid-cols-[auto_clamp(14rem,22vw,20rem)] justify-center max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:justify-stretch max-md:items-stretch max-md:gap-6 max-md:py-10 max-md:px-5"
             data-visible={open && ready ? "true" : "false"}
             style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
           >
             {/* card slot */}
             <div
               ref={slotRef}
-              className="aspect-2.5/3.5 h-(--column-height) max-md:self-center max-md:h-auto max-md:w-[min(100%,calc(55dvh*2.5/3.5))] max-md:justify-self-center"
+              className="aspect-2.5/3.5 h-(--column-height) max-md:self-center max-md:h-auto max-md:w-[min(100%,calc(55svh*2.5/3.5))] max-md:justify-self-center"
               aria-hidden="true"
             />
             {/* text panel */}
