@@ -1,24 +1,55 @@
-html,
-body,
-#root {
-  height: 100%;
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background:
+      radial-gradient(
+        circle at 20% 25%,
+        rgba(110, 46, 160, 0.28) 0%,
+        transparent 38%
+      ),
+      radial-gradient(
+        circle at 80% 70%,
+        rgba(165, 24, 70, 0.22) 0%,
+        transparent 40%
+      ),
+      radial-gradient(
+        circle at 50% 45%,
+        rgba(38, 48, 110, 0.3) 0%,
+        transparent 55%
+      ),
+      linear-gradient(135deg, #090b18 0%, #10142b 45%, #070811 100%);
+    background-attachment: fixed;
+    background-color: #070811;
+  }
 }
 
-body {
-  margin: 0;
-  background: #000;
-}
+@layer components {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
 
-.spatial-photo {
-  block-size: 100dvh;
-  inline-size: 100%;
-  overflow: hidden;
-}
+  .stat-value number-flow-react,
+  .stat-value > number-flow {
+    display: block;
+    line-height: 1;
+    padding-block: 0;
+  }
 
-/* Full height, width derived from the photo's own aspect, centred on the page.
-   The canvas matching the photo is what keeps the mesh edges out of frame. */
-.spatial-mesh {
-  block-size: 100dvh;
-  margin-inline: auto;
-  overflow: hidden;
+  .medal-count number-flow-react,
+  .medal-count > number-flow {
+    display: inline-block;
+    line-height: 1;
+    padding-block: 0;
+  }
 }
