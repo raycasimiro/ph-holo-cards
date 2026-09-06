@@ -10,7 +10,7 @@ function card(
   slug: string,
   { masked = true, frameMasked = true, ...overrides }: CardOptions = {},
 ): CardEntry {
-  const dir = `/images/${slug}`;
+  const dir = `${import.meta.env.BASE_URL}images/${slug}`;
 
   return {
     id: slug,
