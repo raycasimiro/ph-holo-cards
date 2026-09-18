@@ -1,4 +1,3 @@
-import NumberFlow from "@number-flow/react";
 import type { RootState } from "@react-three/fiber";
 import { Canvas, useFrame, useLoader } from "@react-three/fiber";
 import * as easing from "maath/easing";
@@ -7,7 +6,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -20,6 +18,7 @@ import {
   cardCameraDistance,
 } from "./cardMetrics";
 import { Card } from "./TradingCard";
+import { useDeviceTilt } from "./useDeviceTilt";
 
 export interface CardStat {
   value: string;
@@ -64,49 +63,6 @@ const LOREM_STATS: CardStat[] = [
 const LOREM_INFO =
   "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.";
 
-function parseStat(value: string) {
-  const match = value.trim().match(/^(-?)(\d+)(?:\.(\d+))?$/);
-
-  if (!match) {
-    return null;
-  }
-
-  const [, sign, intPart, fracPart = ""] = match;
-
-  return {
-    number: Number(`${sign}${intPart}${fracPart ? `.${fracPart}` : ""}`),
-    integerDigits: intPart.length,
-    fractionDigits: fracPart.length,
-  };
-}
-
-function AnimatedStat({ value }: { value: string }) {
-  const parsed = useMemo(() => parseStat(value), [value]);
-  const [displayed, setDisplayed] = useState(0);
-
-  useEffect(() => {
-    if (parsed) {
-      setDisplayed(parsed.number);
-    }
-  }, [parsed]);
-
-  if (!parsed) {
-    return <>{value}</>;
-  }
-
-  return (
-    <NumberFlow
-      value={displayed}
-      format={{
-        minimumIntegerDigits: parsed.integerDigits,
-        minimumFractionDigits: parsed.fractionDigits,
-        maximumFractionDigits: parsed.fractionDigits,
-        useGrouping: false,
-      }}
-    />
-  );
-}
-
 function Medal({ medal }: { medal: CardMedal }) {
   return (
     <div
@@ -118,8 +74,8 @@ function Medal({ medal }: { medal: CardMedal }) {
           className="w-[0.7rem] h-[0.7rem] rounded-full bg-[radial-gradient(circle_at_32%_30%,color-mix(in_oklab,var(--dot-color,#c8ced5),white_55%)_0%,var(--dot-color,#c8ced5)_65%,color-mix(in_oklab,var(--dot-color,#c8ced5),black_35%)_100%)] shadow-[0_0_10px_color-mix(in_oklab,var(--dot-color,#c8ced5),transparent_55%)]"
           aria-hidden="true"
         />
-        <span className="medal-count flex items-baseline gap-[0.25em] text-sm font-semibold text-white/95 whitespace-nowrap">
-          <AnimatedStat value={String(medal.count)} /> {medal.type}
+        <span className="flex items-baseline gap-[0.25em] text-sm font-semibold text-white/95 whitespace-nowrap">
+          {medal.count} {medal.type}
         </span>
       </div>
       <div className="pl-[1.45rem] text-white/60 text-xs mt-1">
@@ -285,6 +241,7 @@ export function CardGallery({
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  const tilt = useDeviceTilt(open && ready);
 
   const measure = (id: string): TileRect | null => {
     const element = tiles.current.get(id);
@@ -406,10 +363,6 @@ export function CardGallery({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeId, collapse]);
 
-  // Lock the page while a card is out. `overflow: hidden` alone is enough on
-  // desktop and Android, but iOS Safari ignores it for touch — pinning the body
-  // with position:fixed is the only reliable way to stop the underlying page
-  // from scrolling behind the modal there.
   useEffect(() => {
     if (!activeId) {
       return;
@@ -417,26 +370,20 @@ export function CardGallery({
 
     const root = document.documentElement;
     const body = document.body;
-    const gutter = window.innerWidth - root.clientWidth;
     const scrollY = window.scrollY;
 
     const previousRootOverflow = root.style.overflow;
-    const previousRootPadding = root.style.paddingRight;
     const previousBodyPosition = body.style.position;
     const previousBodyTop = body.style.top;
     const previousBodyWidth = body.style.width;
 
     root.style.overflow = "hidden";
-    if (gutter > 0) {
-      root.style.paddingRight = `${gutter}px`;
-    }
     body.style.position = "fixed";
     body.style.top = `-${scrollY}px`;
     body.style.width = "100%";
 
     return () => {
       root.style.overflow = previousRootOverflow;
-      root.style.paddingRight = previousRootPadding;
       body.style.position = previousBodyPosition;
       body.style.top = previousBodyTop;
       body.style.width = previousBodyWidth;
@@ -515,6 +462,7 @@ export function CardGallery({
                 open={open}
                 settle={flightSmoothing}
                 tiltTargetRef={glowRef}
+                tiltSourceRef={tilt.tiltRef}
                 src={active.src}
                 texture={active.texture}
                 mask={active.mask}
@@ -571,21 +519,21 @@ export function CardGallery({
                   }
 
                   return (
-                    <dl className="flex flex-col gap-[0.8rem] m-0 max-md:flex-row max-md:flex-wrap max-md:gap-6">
+                    <dl className="flex flex-row flex-wrap gap-y-8 gap-x-18 m-0">
                       {stats.map((stat, index) => (
                         <div
                           key={`${stat.label}-${index}`}
                           className="flex flex-col gap-[0.1rem]"
                         >
-                          <dt className="stat-value flex items-baseline gap-[0.15em] text-4xl font-medium leading-none tracking-[-0.02em]">
-                            <AnimatedStat value={stat.value} />
+                          <dt className="flex items-baseline gap-[0.15em] text-4xl font-medium leading-none tracking-[-0.02em]">
+                            {stat.value}
                             {stat.suffix && (
                               <span className="text-xl font-normal tracking-normal text-white/80">
                                 {stat.suffix}
                               </span>
                             )}
                           </dt>
-                          <dd className="mt-[-0.4rem] text-sm text-white/60 whitespace-pre-line">
+                          <dd className="mt-1 text-sm text-white/60 whitespace-pre-line">
                             {stat.label}
                           </dd>
                         </div>
@@ -596,6 +544,38 @@ export function CardGallery({
                 {active.medals && <MedalHighlights medals={active.medals} />}
               </div>
             </aside>
+          </div>
+        </div>
+      )}
+
+      {tilt.status === "unprompted" && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm px-6">
+          <div className="max-w-sm w-full rounded-xl bg-neutral-900/90 border border-white/10 p-6 text-white text-center">
+            <h2 className="text-lg font-semibold mb-2">
+              Tilt cards with your phone
+            </h2>
+            <p className="text-sm text-white/70 mb-8">
+              Enable motion access to tilt cards by moving your phone. You can
+              still swipe and tap normally.
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void tilt.request();
+                }}
+                className="rounded-full bg-white text-black text-sm font-medium py-3 hover:bg-white/90"
+              >
+                Enable motion
+              </button>
+              <button
+                type="button"
+                onClick={tilt.dismiss}
+                className="rounded-full text-sm text-white/70 py-3 hover:text-white"
+              >
+                Not now
+              </button>
+            </div>
           </div>
         </div>
       )}

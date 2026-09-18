@@ -38,18 +38,10 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+}
 
-  .stat-value number-flow-react,
-  .stat-value > number-flow {
-    display: block;
-    line-height: 1;
-    padding-block: 0;
-  }
-
-  .medal-count number-flow-react,
-  .medal-count > number-flow {
-    display: inline-block;
-    line-height: 1;
-    padding-block: 0;
-  }
+.os-scrollbar {
+  --os-handle-bg: rgba(255, 255, 255, 0.2);
+  --os-handle-bg-hover: rgba(255, 255, 255, 0.4);
+  --os-handle-bg-active: rgba(255, 255, 255, 0.6);
 }

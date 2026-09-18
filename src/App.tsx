@@ -1,3 +1,5 @@
+import { OverlayScrollbars } from "overlayscrollbars";
+import { useEffect } from "react";
 import type { CardEntry } from "./CardGallery";
 import { CardGallery } from "./CardGallery";
 
@@ -121,6 +123,15 @@ const CARDS: CardEntry[] = [
 ];
 
 function App() {
+  useEffect(() => {
+    // Overlay scrollbars sit on top of content rather than reserving a gutter,
+    // so opening the modal (which hides the native scrollbar) doesn't shift
+    // the layout.
+    const instance = OverlayScrollbars(document.body, {});
+
+    return () => instance.destroy();
+  }, []);
+
   return <CardGallery cards={CARDS} />;
 }
 
