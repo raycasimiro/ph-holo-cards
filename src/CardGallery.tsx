@@ -47,6 +47,8 @@ export interface CardEntry {
   frameHolo?: number;
   glareStrength?: number;
   glareSpread?: number;
+  foilBandPeriod?: number;
+  foilBandContrast?: number;
   maxTilt?: number;
   stats?: CardStat[];
   medals?: CardMedal[];
@@ -476,6 +478,12 @@ export function CardGallery({
                   active.glareStrength ?? CARD_DEFAULTS.glareStrength
                 }
                 glareSpread={active.glareSpread ?? CARD_DEFAULTS.glareSpread}
+                foilBandPeriod={
+                  active.foilBandPeriod ?? CARD_DEFAULTS.foilBandPeriod
+                }
+                foilBandContrast={
+                  active.foilBandContrast ?? CARD_DEFAULTS.foilBandContrast
+                }
                 maxTilt={active.maxTilt ?? CARD_DEFAULTS.maxTilt}
               />
             </Flight>

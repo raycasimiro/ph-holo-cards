@@ -14,6 +14,8 @@ export const CARD_DEFAULTS = {
   glareSpread: 1.2,
   maxTilt: 18,
   settle: 0.18,
+  foilBandPeriod: 0.125,
+  foilBandContrast: 2.5,
 };
 
 export const NO_MASK =

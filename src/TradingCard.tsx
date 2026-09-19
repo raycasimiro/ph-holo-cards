@@ -15,11 +15,17 @@ import {
   NO_MASK,
   cardCameraDistance,
 } from "./cardMetrics";
-import { FRAME_FRAGMENT, FRAME_VERTEX } from "./shaders/frameLayer";
-  import { PHOTO_FRAGMENT, PHOTO_VERTEX } from "./shaders/photoLayer";
+import FRAME_FRAGMENT from "./shaders/Frame.fragment.glsl";
+import FRAME_VERTEX from "./shaders/Frame.vertex.glsl";
+import PHOTO_FRAGMENT from "./shaders/Photo.fragment.glsl";
+import PHOTO_VERTEX from "./shaders/Photo.vertex.glsl";
 
-  const PLANE_CLEARANCE = 0.005;
-  const FRAME_CLEARANCE = 0.002;
+const CARD_DEFINES = {
+  CARD_W: (CARD_WIDTH / CARD_HEIGHT).toFixed(8),
+} as const;
+
+const PLANE_CLEARANCE = 0.005;
+const FRAME_CLEARANCE = 0.002;
 
 interface CardPointer {
   pointer: THREE.Vector2;
@@ -38,6 +44,8 @@ interface PhotoLayerProps {
   holo: number;
   glareStrength: number;
   glareSpread: number;
+  foilBandPeriod: number;
+  foilBandContrast: number;
   cardPointer: CardPointer;
 }
 
@@ -49,6 +57,8 @@ interface CardFrameProps {
   holo: number;
   glareStrength: number;
   glareSpread: number;
+  foilBandPeriod: number;
+  foilBandContrast: number;
   cardPointer: CardPointer;
 }
 
@@ -64,6 +74,8 @@ interface TradingCardProps {
   frameHolo?: number;
   glareStrength?: number;
   glareSpread?: number;
+  foilBandPeriod?: number;
+  foilBandContrast?: number;
   maxTilt?: number;
   className?: string;
 }
@@ -87,6 +99,8 @@ interface FrameUniforms {
   uIntensity: THREE.IUniform<number>;
   uGlareStrength: THREE.IUniform<number>;
   uGlareSpread: THREE.IUniform<number>;
+  uFoilBandPeriod: THREE.IUniform<number>;
+  uFoilBandContrast: THREE.IUniform<number>;
 }
 
 interface FoilUniforms {
@@ -99,6 +113,8 @@ interface FoilUniforms {
   uIntensity: THREE.IUniform<number>;
   uGlareStrength: THREE.IUniform<number>;
   uGlareSpread: THREE.IUniform<number>;
+  uFoilBandPeriod: THREE.IUniform<number>;
+  uFoilBandContrast: THREE.IUniform<number>;
   uCardFromPhoto: THREE.IUniform<THREE.Matrix4>;
   uCardCamera: THREE.IUniform<THREE.Vector3>;
   uCardHalf: THREE.IUniform<THREE.Vector2>;
@@ -119,6 +135,8 @@ function PhotoLayer({
   holo,
   glareStrength,
   glareSpread,
+  foilBandPeriod,
+  foilBandContrast,
   cardPointer,
 }: PhotoLayerProps) {
   const gltf = useLoader(GLTFLoader, src);
@@ -177,6 +195,8 @@ function PhotoLayer({
       uIntensity: { value: holo },
       uGlareStrength: { value: glareStrength },
       uGlareSpread: { value: glareSpread },
+      uFoilBandPeriod: { value: foilBandPeriod },
+      uFoilBandContrast: { value: foilBandContrast },
       uCardFromPhoto: { value: new THREE.Matrix4() },
       uCardCamera: { value: new THREE.Vector3() },
       uCardHalf: {
@@ -240,6 +260,8 @@ function PhotoLayer({
       );
       material.uniforms.uGlareStrength.value = liveGlare.current;
       material.uniforms.uGlareSpread.value = glareSpread;
+      material.uniforms.uFoilBandPeriod.value = foilBandPeriod;
+      material.uniforms.uFoilBandContrast.value = foilBandContrast;
     }
 
     const camera = state.camera as THREE.PerspectiveCamera;
@@ -293,6 +315,7 @@ function PhotoLayer({
       <shaderMaterial
         ref={materialRef}
         uniforms={uniforms}
+        defines={CARD_DEFINES}
         vertexShader={PHOTO_VERTEX}
         fragmentShader={PHOTO_FRAGMENT}
         side={THREE.DoubleSide}
@@ -309,6 +332,8 @@ function CardFrame({
   holo,
   glareStrength,
   glareSpread,
+  foilBandPeriod,
+  foilBandContrast,
   cardPointer,
 }: CardFrameProps) {
   const [frameMap, maskMap] = useLoader(THREE.TextureLoader, [
@@ -351,6 +376,8 @@ function CardFrame({
       uIntensity: { value: holo },
       uGlareStrength: { value: glareStrength },
       uGlareSpread: { value: glareSpread },
+      uFoilBandPeriod: { value: foilBandPeriod },
+      uFoilBandContrast: { value: foilBandContrast },
     };
   }, [frameMap, maskMap]);
 
@@ -378,6 +405,8 @@ function CardFrame({
     );
     material.uniforms.uGlareStrength.value = liveGlare.current;
     material.uniforms.uGlareSpread.value = glareSpread;
+    material.uniforms.uFoilBandPeriod.value = foilBandPeriod;
+    material.uniforms.uFoilBandContrast.value = foilBandContrast;
   });
 
   return (
@@ -390,6 +419,7 @@ function CardFrame({
       <shaderMaterial
         ref={materialRef}
         uniforms={uniforms}
+        defines={CARD_DEFINES}
         vertexShader={FRAME_VERTEX}
         fragmentShader={FRAME_FRAGMENT}
         transparent
@@ -411,6 +441,8 @@ export function Card({
   frameHolo,
   glareStrength,
   glareSpread,
+  foilBandPeriod,
+  foilBandContrast,
   maxTilt,
   open = true,
   settle = CARD_DEFAULTS.settle,
@@ -519,6 +551,8 @@ export function Card({
             holo={holo}
             glareStrength={glareStrength}
             glareSpread={glareSpread}
+            foilBandPeriod={foilBandPeriod}
+            foilBandContrast={foilBandContrast}
             cardPointer={cardPointer.current}
           />
         </MeshPortalMaterial>
@@ -532,6 +566,8 @@ export function Card({
         holo={frameHolo}
         glareStrength={glareStrength}
         glareSpread={glareSpread}
+        foilBandPeriod={foilBandPeriod}
+        foilBandContrast={foilBandContrast}
         cardPointer={cardPointer.current}
       />
     </group>
@@ -550,6 +586,8 @@ export function TradingCard({
   frameHolo = CARD_DEFAULTS.frameHolo,
   glareStrength = CARD_DEFAULTS.glareStrength,
   glareSpread = CARD_DEFAULTS.glareSpread,
+  foilBandPeriod = CARD_DEFAULTS.foilBandPeriod,
+  foilBandContrast = CARD_DEFAULTS.foilBandContrast,
   maxTilt = CARD_DEFAULTS.maxTilt,
   className = "",
 }: TradingCardProps) {
@@ -568,6 +606,8 @@ export function TradingCard({
           frameHolo={frameHolo}
           glareStrength={glareStrength}
           glareSpread={glareSpread}
+          foilBandPeriod={foilBandPeriod}
+          foilBandContrast={foilBandContrast}
           maxTilt={maxTilt}
         />
       </Canvas>
