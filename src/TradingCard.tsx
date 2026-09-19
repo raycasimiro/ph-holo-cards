@@ -88,6 +88,8 @@ type CardProps = Required<
     settle?: number;
     tiltTargetRef?: RefObject<HTMLElement | null>;
     tiltSourceRef?: RefObject<{ x: number; y: number } | null>;
+    zoomSourceRef?: RefObject<number>;
+    panSourceRef?: RefObject<{ x: number; y: number }>;
   };
 
 interface FrameUniforms {
@@ -448,6 +450,8 @@ export function Card({
   settle = CARD_DEFAULTS.settle,
   tiltTargetRef,
   tiltSourceRef,
+  zoomSourceRef,
+  panSourceRef,
 }: CardProps) {
   const group = useRef<THREE.Group>(null);
   const hovered = useRef(false);
@@ -486,7 +490,32 @@ export function Card({
     const tiltY = engaged ? -local.current.x * tiltLimit : 0;
 
     easing.dampE(group.current.rotation, [tiltX, tiltY, 0], 0.25, delta);
-    easing.damp3(group.current.scale, engaged ? 1.04 : 1, 0.3, delta);
+
+    const zoom = zoomSourceRef?.current ?? 1;
+    easing.damp3(
+      group.current.scale,
+      engaged ? 1.04 * zoom : zoom,
+      0.3,
+      delta,
+    );
+
+    // Pan comes in as screen pixels (from the pinch gesture's origin delta).
+    // Convert to world units at the card's depth so 1 finger-pixel ≈ 1
+    // screen-pixel of card movement.
+    const pan = panSourceRef?.current ?? { x: 0, y: 0 };
+    const halfHeight =
+      camera.position.z *
+      Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const halfWidth = halfHeight * camera.aspect;
+    const worldPanX = (pan.x / state.size.width) * halfWidth * 2;
+    const worldPanY = -(pan.y / state.size.height) * halfHeight * 2;
+
+    easing.damp3(
+      group.current.position,
+      [worldPanX, worldPanY, 0],
+      0.15,
+      delta,
+    );
 
     if (tiltTargetRef?.current && tiltLimit > 0) {
       const style = tiltTargetRef.current.style;

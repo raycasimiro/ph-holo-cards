@@ -1,5 +1,6 @@
 import type { RootState } from "@react-three/fiber";
 import { Canvas, useFrame, useLoader } from "@react-three/fiber";
+import { usePinch } from "@use-gesture/react";
 import * as easing from "maath/easing";
 import type { ReactNode, RefObject } from "react";
 import {
@@ -243,7 +244,34 @@ export function CardGallery({
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  const zoomRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+  const panStartRef = useRef<{ x: number; y: number } | null>(null);
   const tilt = useDeviceTilt(open && ready);
+
+  const bindPinch = usePinch(
+    ({ offset: [s], origin: [ox, oy], first, active }) => {
+      if (first) {
+        panStartRef.current = { x: ox, y: oy };
+      }
+
+      // While pinching, follow the gesture; on release, spring back to 1x
+      // and re-centre. Card's easing on scale and position smooths both.
+      zoomRef.current = active ? s : 1;
+      panRef.current =
+        active && panStartRef.current
+          ? {
+              x: ox - panStartRef.current.x,
+              y: oy - panStartRef.current.y,
+            }
+          : { x: 0, y: 0 };
+    },
+    {
+      scaleBounds: { min: 1, max: 1.2 },
+      rubberband: true,
+      from: [1, 0],
+    },
+  );
 
   const measure = (id: string): TileRect | null => {
     const element = tiles.current.get(id);
@@ -283,6 +311,9 @@ export function CardGallery({
     setActiveId(null);
     setRect(null);
     setReady(false);
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    panStartRef.current = null;
   }, []);
 
   const onReady = useCallback(() => {
@@ -432,7 +463,10 @@ export function CardGallery({
       </div>
 
       {active && rect && (
-        <div className="fixed inset-0 touch-none overscroll-contain">
+        <div
+          {...bindPinch()}
+          className="fixed inset-0 touch-none overscroll-contain"
+        >
           <div
             className="absolute inset-0 bg-black/85 [backdrop-filter:blur(4px)] pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
             data-visible={open && ready ? "true" : "false"}
@@ -465,6 +499,8 @@ export function CardGallery({
                 settle={flightSmoothing}
                 tiltTargetRef={glowRef}
                 tiltSourceRef={tilt.tiltRef}
+                zoomSourceRef={zoomRef}
+                panSourceRef={panRef}
                 src={active.src}
                 texture={active.texture}
                 mask={active.mask}
