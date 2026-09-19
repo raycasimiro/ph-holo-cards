@@ -240,6 +240,7 @@ export function CardGallery({
   const [rect, setRect] = useState<TileRect | null>(null);
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
+  const [pinching, setPinching] = useState(false);
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
@@ -250,9 +251,13 @@ export function CardGallery({
   const tilt = useDeviceTilt(open && ready);
 
   const bindPinch = usePinch(
-    ({ offset: [s], origin: [ox, oy], first, active }) => {
+    ({ offset: [s], origin: [ox, oy], first, last, active }) => {
       if (first) {
         panStartRef.current = { x: ox, y: oy };
+        setPinching(true);
+      }
+      if (last) {
+        setPinching(false);
       }
 
       // While pinching, follow the gesture; on release, spring back to 1x
@@ -485,6 +490,7 @@ export function CardGallery({
             dpr={[1, 2]}
             camera={{ fov: 40, position: [0, 0, 6] }}
             onPointerMissed={collapse}
+            style={pinching ? { zIndex: 30 } : undefined}
           >
             <Flight
               key={active.id}
