@@ -49,42 +49,52 @@ const CARDS: CardEntry[] = [
   }),
   card("carlos-yulo", {
     name: "Carlos Yulo",
-    stats: [{ value: "4", label: "World Championship \n medals" }],
+    stats: [
+      { value: "8", label: "World Championship \n medals" },
+      { value: "3", label: "World titles" },
+    ],
     medals: [
       { count: 2, type: "Gold", event: "Paris Olympics 2024" },
-      {
-        count: 1,
-        type: "Silver",
-        event: "Antwerp World Championships 2023",
-      },
-      { count: 2, type: "Gold", event: "Hangzhou Asian Games 2022" },
+      { count: 2, type: "Gold", event: "Aichi-Nagoya Asian Games 2026" },
       {
         count: 1,
         type: "Gold",
-        event: "Liverpool World Championships 2022",
+        event: "Jakarta World Championships 2025",
+      },
+      {
+        count: 1,
+        type: "Bronze",
+        event: "Jakarta World Championships 2025",
       },
     ],
-    info: "First Filipino double Olympic champion, taking gold in both floor exercise and vault at Paris 2024 — the country's first-ever Olympic medals in gymnastics.",
+    info: "First Filipino double Olympic champion, taking gold in both floor exercise and vault at Paris 2024. Added floor and vault gold at the 2026 Asian Games — the first Asian Games gymnastics medals ever won by a Filipino.",
     photoCredit: "Jamie Squire / Getty Images",
   }),
   card("ej-obiena", {
     name: "EJ Obiena",
     stats: [
-      { value: "2", label: "Highest world ranking \n (Aug 2026)" },
-      { value: "5.90", suffix: "m", label: "Cleared" },
+      { value: "10", label: "World ranking \n (Oct 2026)" },
+      { value: "6.00", suffix: "m", label: "Personal best \n (Asian record)" },
     ],
-    medals: [{ count: 1, type: "Gold", event: "Asian Games Hangzhou 2022" }],
-    info: "Asia's top-ranked pole vaulter and second in the world. Finished fourth at Paris 2024, clearing 5.90 m — the same height as the bronze medalist, missing the podium on countback.",
+    medals: [
+      { count: 1, type: "Gold", event: "Aichi-Nagoya Asian Games 2026" },
+      { count: 1, type: "Gold", event: "Hangzhou Asian Games 2022" },
+    ],
+    info: "Asian record holder and former world No. 2. Defended his Asian Games title at Aichi-Nagoya 2026 with a Games-record 5.91 m, two years after missing the Paris 2024 podium on countback.",
     photoCredit: "Agence France-Presse / Getty Images",
   }),
   card("alex-eala", {
     name: "Alex Eala",
     stats: [
-      { value: "18", label: "Highest ranking \n (Aug 2026)" },
+      { value: "17", label: "Highest ranking \n (Nov 2026)" },
       { value: "1", label: "WTA \n singles title" },
       { value: "3", label: "Junior Grand \n Slam titles" },
     ],
-    info: "First Filipina to win a WTA Tour singles title, at the 2026 Washington Open. Peaked at world No. 29 and previously won the 2022 US Open girls' juniors title.",
+    medals: [
+      { count: 1, type: "Bronze", event: "Aichi-Nagoya Asian Games 2026" },
+      { count: 2, type: "Bronze", event: "Hangzhou Asian Games 2022" },
+    ],
+    info: "First Filipina to win a WTA Tour singles title, at the 2026 Washington Open, and the first Filipino to reach a Grand Slam fourth round in the Open Era, at Wimbledon 2026. Climbed to a career-high world No. 17 in November 2026.",
     photoCredit: "Sarah Stier / Getty Images",
   }),
   card("nesthy-petecio", {
@@ -131,7 +141,7 @@ function App() {
 
     return () => instance.destroy();
   }, []);
-
+  
   return <CardGallery cards={CARDS} />;
 }
 

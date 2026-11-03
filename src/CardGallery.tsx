@@ -88,10 +88,18 @@ function Medal({ medal }: { medal: CardMedal }) {
   );
 }
 
+function medalYear(medal: CardMedal) {
+  const match = medal.event.match(/\b(\d{4})\b(?!.*\b\d{4}\b)/);
+  return match ? Number(match[1]) : 0;
+}
+
 function MedalHighlights({ medals }: { medals: CardMedal[] }) {
   if (medals.length === 0) {
     return null;
   }
+
+  // Most recent first; medals from the same year keep their listed order.
+  const sorted = [...medals].sort((a, b) => medalYear(b) - medalYear(a));
 
   return (
     <div>
@@ -99,7 +107,7 @@ function MedalHighlights({ medals }: { medals: CardMedal[] }) {
         Medal Highlights
       </h3>
       <div className="flex flex-col">
-        {medals.map((medal, index) => (
+        {sorted.map((medal, index) => (
           <Medal key={`${medal.event}-${index}`} medal={medal} />
         ))}
       </div>
@@ -433,37 +441,72 @@ export function CardGallery({
 
   return (
     <div className={className}>
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-[clamp(0.75rem,3vw,2.5rem)] p-[clamp(0.75rem,4vw,3rem)] max-w-7xl mx-auto">
+      {/* Row lines come from .card-grid / .card-cell in index.css. */}
+      <div
+        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)] sm:border sm:border-white/10"
+        onPointerMove={(event) => {
+          // The spotlight is a viewport-fixed background, so client
+          // coordinates line it up with the cursor even while scrolling.
+          if (event.pointerType !== "mouse") return;
+          const { style } = event.currentTarget;
+          style.setProperty("--mx", `${event.clientX}px`);
+          style.setProperty("--my", `${event.clientY}px`);
+        }}
+      >
         {cards.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            className="relative aspect-2.5/3.5 p-0 border-0 bg-none cursor-pointer overflow-hidden rounded-[5%/calc(5%*(2.5/3.5))] transition-transform duration-400 ease-[cubic-bezier(0.03,0.98,0.52,0.99)] hover:scale-[1.04] focus-visible:scale-[1.04] motion-reduce:transition-none"
-            ref={(element) => {
-              if (element) {
-                tiles.current.set(card.id, element);
-              } else {
-                tiles.current.delete(card.id);
-              }
-            }}
-            style={{
-              visibility: activeId === card.id && ready ? "hidden" : "visible",
-            }}
-            onClick={() => activate(card)}
-            onPointerEnter={() => prefetch(card)}
-            onFocus={() => prefetch(card)}
-          >
-            <img
-              className="absolute inset-0 block w-full h-full object-cover"
-              src={card.preview ?? card.texture}
-              alt=""
-            />
-            <img
-              className="absolute inset-0 block w-full h-full"
-              src={card.frame}
-              alt=""
-            />
-          </button>
+          <div key={card.id} className="card-cell">
+            <button
+              type="button"
+              className="card-tile relative block w-full aspect-2.5/3.5 p-0 border-0 bg-none cursor-pointer overflow-hidden rounded-[5%/calc(5%*(2.5/3.5))] shadow-(--card-shadow)"
+              ref={(element) => {
+                if (element) {
+                  tiles.current.set(card.id, element);
+                } else {
+                  tiles.current.delete(card.id);
+                }
+              }}
+              style={{
+                visibility:
+                  activeId === card.id && ready ? "hidden" : "visible",
+              }}
+              onClick={() => activate(card)}
+              onPointerEnter={() => prefetch(card)}
+              onFocus={() => prefetch(card)}
+            >
+              <img
+                className="absolute inset-0 block w-full h-full object-cover"
+                src={card.preview ?? card.texture}
+                alt=""
+              />
+              {/* Hover shine, shown only through the same foil masks the 3D
+                  card uses: the photo's background, then the frame. */}
+              {card.mask && (
+                <span
+                  aria-hidden="true"
+                  className="card-shine"
+                  style={{
+                    maskImage: `url(${card.mask})`,
+                    WebkitMaskImage: `url(${card.mask})`,
+                  }}
+                />
+              )}
+              <img
+                className="absolute inset-0 block w-full h-full"
+                src={card.frame}
+                alt=""
+              />
+              {card.frameMask && (
+                <span
+                  aria-hidden="true"
+                  className="card-shine"
+                  style={{
+                    maskImage: `url(${card.frameMask})`,
+                    WebkitMaskImage: `url(${card.frameMask})`,
+                  }}
+                />
+              )}
+            </button>
+          </div>
         ))}
       </div>
 
