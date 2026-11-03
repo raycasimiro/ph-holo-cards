@@ -3,6 +3,8 @@ import { useEffect } from "react";
 import type { CardEntry } from "./CardGallery";
 import { CardGallery } from "./CardGallery";
 
+/* pusing a new commit: please delete later*/
+
 type CardOptions = Partial<CardEntry> & {
   masked?: boolean;
   frameMasked?: boolean;
@@ -141,7 +143,7 @@ function App() {
 
     return () => instance.destroy();
   }, []);
-  
+
   return <CardGallery cards={CARDS} />;
 }
 
