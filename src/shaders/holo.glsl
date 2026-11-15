@@ -33,6 +33,19 @@ vec3 blendColorDodge(vec3 base, vec3 blend) {
   return clamp(base / max(1.0 - blend, 1e-4), 0.0, 1.0);
 }
 
+// Screen: lightens by the blend color, and unlike color-dodge it shows the
+// blend color even over pure black.
+vec3 blendScreen(vec3 base, vec3 blend) {
+  return 1.0 - (1.0 - base) * (1.0 - blend);
+}
+
+// Color-dodge and hard-light barely register over dark artwork (dodge leaves
+// black untouched). These fade in a screen blend as the base gets darker, so
+// the foil crests and the glare still read there. 0 = off, 1 = full screen
+// over pure black. Bright areas are unaffected either way.
+#define FOIL_DARK_LIFT 0.6
+#define GLARE_DARK_LIFT 0.8
+
 // How bright a color looks. Same idea as the luma function further down, but
 // with slightly different perceptual weights.
 float lum(vec3 color) {
@@ -344,11 +357,17 @@ vec3 applyFoil(
   );
 
   vec3 foil = foilColor(p, pointer01, background);
-  vec3 lit = mix(
-    base,
-    blendColorDodge(base, foil),
-    clamp(shine, 0.0, 1.0)
+
+  // 1 over black, fading to 0 by mid-gray
+  float darkness = 1.0 - smoothstep(0.0, 0.5, lum(base));
+
+  vec3 dodged = blendColorDodge(base, foil);
+  vec3 foiled = mix(
+    dodged,
+    max(dodged, blendScreen(base, foil)),
+    darkness * FOIL_DARK_LIFT
   );
+  vec3 lit = mix(base, foiled, clamp(shine, 0.0, 1.0));
 
   vec4 sheen = glareColor(p, pointer01, max(spread, 1e-3));
 
@@ -357,9 +376,12 @@ vec3 applyFoil(
   // what's underneath. That reads great over dark full-art but can wash out
   // brighter artwork — the glare strength and spread knobs are for pulling
   // it back in that case.
-  return mix(
-    lit,
-    blendHardLight(lit, sheen.rgb),
-    sheen.a * 0.5 * clamp(glare, 0.0, 1.0)
+  vec3 hard = blendHardLight(lit, sheen.rgb);
+  vec3 highlighted = mix(
+    hard,
+    max(hard, blendScreen(lit, sheen.rgb)),
+    darkness * GLARE_DARK_LIFT
   );
+
+  return mix(lit, highlighted, sheen.a * 0.5 * clamp(glare, 0.0, 1.0));
 }

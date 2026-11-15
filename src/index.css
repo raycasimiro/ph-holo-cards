@@ -57,6 +57,7 @@
   }
 
   .card-shine {
+    --shine-alpha: 0.4;
     position: absolute;
     inset: 0;
     pointer-events: none;
@@ -65,7 +66,7 @@
     mask-repeat: no-repeat;
     background-image: radial-gradient(
       220px circle at var(--mx) var(--my),
-      rgb(255 255 255 / 0.8),
+      rgb(255 255 255 / var(--shine-alpha)),
       transparent
     );
     background-attachment: fixed;
@@ -74,10 +75,12 @@
     transition: opacity 300ms var(--card-ease);
   }
 
+  /* Screen lifts dark pixels far more than bright ones, so this mostly shows
+     where the overlay layer can't. Raise the alpha to make it stronger. */
   .card-tile:focus-visible .card-shine {
     background-image: radial-gradient(
       circle at 50% 45%,
-      rgb(255 255 255 / 0.8),
+      rgb(255 255 255 / var(--shine-alpha)),
       transparent 70%
     );
     background-attachment: scroll;
@@ -89,12 +92,68 @@
     .card-tile:hover .card-shine {
       background-image: radial-gradient(
         220px circle at var(--mx) var(--my),
-        rgb(255 255 255 / 0.8),
+        rgb(255 255 255 / var(--shine-alpha)),
         transparent
       );
       background-attachment: fixed;
       opacity: 1;
       transition-duration: 150ms;
+    }
+  }
+
+  /* Rainbow foil layers: the 3D card's sunpillar colors at the same 133deg,
+     multiplied by a gray-to-black spotlight. Black is a no-op under both
+     blends below, so only the area around the pointer tints, and the bands
+     slide against the pointer like the 3D foil. Same pairing as holo.glsl:
+     - dodge tints light and mid tones with the rainbow (does nothing on black)
+     - screen fills in the dark areas (would wash light areas toward white,
+       so it's kept weak)
+     --rainbow-strength is the spotlight's centre gray: higher is stronger. */
+  .card-shine-rainbow {
+    --rainbow: repeating-linear-gradient(
+      133deg,
+      #ff7a75 0px,
+      #ffed61 50px,
+      #a8ff61 100px,
+      #85fff7 150px,
+      #7a95ff 200px,
+      #d875ff 250px,
+      #ff7a75 300px
+    );
+    --rainbow-spot: radial-gradient(
+      220px circle at var(--mx) var(--my),
+      var(--rainbow-strength),
+      #000
+    );
+    background-image: var(--rainbow-spot), var(--rainbow);
+    background-attachment: fixed, fixed;
+    background-position:
+      0 0,
+      calc(var(--mx) * -0.4) calc(var(--my) * -0.4);
+    background-blend-mode: multiply;
+  }
+
+  .card-shine-dodge {
+    --rainbow-strength: #555;
+    mix-blend-mode: color-dodge;
+  }
+
+  .card-shine-screen {
+    --rainbow-strength: #3a3a3a;
+    mix-blend-mode: screen;
+  }
+
+  .card-tile:focus-visible .card-shine-rainbow {
+    background-image:
+      radial-gradient(circle at 50% 45%, var(--rainbow-strength), #000 70%),
+      var(--rainbow);
+    background-attachment: scroll, fixed;
+  }
+
+  @media (hover: hover) {
+    .card-tile:hover .card-shine-rainbow {
+      background-image: var(--rainbow-spot), var(--rainbow);
+      background-attachment: fixed, fixed;
     }
   }
 

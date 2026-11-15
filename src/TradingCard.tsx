@@ -87,7 +87,6 @@ type CardProps = Required<
     open?: boolean;
     settle?: number;
     tiltTargetRef?: RefObject<HTMLElement | null>;
-    tiltSourceRef?: RefObject<{ x: number; y: number } | null>;
     zoomSourceRef?: RefObject<number>;
     panSourceRef?: RefObject<{ x: number; y: number }>;
   };
@@ -449,7 +448,6 @@ export function Card({
   open = true,
   settle = CARD_DEFAULTS.settle,
   tiltTargetRef,
-  tiltSourceRef,
   zoomSourceRef,
   panSourceRef,
 }: CardProps) {
@@ -479,12 +477,7 @@ export function Card({
       return;
     }
 
-    const gyro = tiltSourceRef?.current;
-    if (gyro && !hovered.current) {
-      local.current.set(gyro.x, gyro.y);
-    }
-
-    const engaged = open && (hovered.current || !!gyro);
+    const engaged = open && hovered.current;
 
     const tiltX = engaged ? local.current.y * tiltLimit : 0;
     const tiltY = engaged ? -local.current.x * tiltLimit : 0;

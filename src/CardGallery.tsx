@@ -19,7 +19,33 @@ import {
   cardCameraDistance,
 } from "./cardMetrics";
 import { Card } from "./TradingCard";
-import { useDeviceTilt } from "./useDeviceTilt";
+
+// Three masked layers: a soft white overlay highlight, a color-dodge rainbow
+// that tints light and mid tones, and a weak screen rainbow for dark areas
+// (dodge leaves black untouched). They have to be siblings: the mask isolates
+// anything inside a span from the image underneath.
+function CardShine({ mask }: { mask: string }) {
+  const style = {
+    maskImage: `url(${mask})`,
+    WebkitMaskImage: `url(${mask})`,
+  };
+
+  return (
+    <>
+      <span aria-hidden="true" className="card-shine" style={style} />
+      <span
+        aria-hidden="true"
+        className="card-shine card-shine-rainbow card-shine-dodge"
+        style={style}
+      />
+      <span
+        aria-hidden="true"
+        className="card-shine card-shine-rainbow card-shine-screen"
+        style={style}
+      />
+    </>
+  );
+}
 
 export interface CardStat {
   value: string;
@@ -256,7 +282,6 @@ export function CardGallery({
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
-  const tilt = useDeviceTilt(open && ready);
 
   const bindPinch = usePinch(
     ({ offset: [s], origin: [ox, oy], first, last, active }) => {
@@ -480,31 +505,13 @@ export function CardGallery({
               />
               {/* Hover shine, shown only through the same foil masks the 3D
                   card uses: the photo's background, then the frame. */}
-              {card.mask && (
-                <span
-                  aria-hidden="true"
-                  className="card-shine"
-                  style={{
-                    maskImage: `url(${card.mask})`,
-                    WebkitMaskImage: `url(${card.mask})`,
-                  }}
-                />
-              )}
+              {card.mask && <CardShine mask={card.mask} />}
               <img
                 className="absolute inset-0 block w-full h-full"
                 src={card.frame}
                 alt=""
               />
-              {card.frameMask && (
-                <span
-                  aria-hidden="true"
-                  className="card-shine"
-                  style={{
-                    maskImage: `url(${card.frameMask})`,
-                    WebkitMaskImage: `url(${card.frameMask})`,
-                  }}
-                />
-              )}
+              {card.frameMask && <CardShine mask={card.frameMask} />}
             </button>
           </div>
         ))}
@@ -513,7 +520,7 @@ export function CardGallery({
       {active && rect && (
         <div
           {...bindPinch()}
-          className="fixed inset-0 touch-none overscroll-contain"
+          className="fixed inset-0 touch-none overscroll-contain [--column-height:min(75svh,calc(50vw*3.5/2.5),39.6rem)] [--panel-width:clamp(14rem,22vw,20rem)]"
         >
           <div
             className="absolute inset-0 bg-black/85 [backdrop-filter:blur(4px)] pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
@@ -547,7 +554,6 @@ export function CardGallery({
                 open={open}
                 settle={flightSmoothing}
                 tiltTargetRef={glowRef}
-                tiltSourceRef={tilt.tiltRef}
                 zoomSourceRef={zoomRef}
                 panSourceRef={panRef}
                 src={active.src}
@@ -576,7 +582,7 @@ export function CardGallery({
           </Canvas>
 
           <div
-            className="group absolute inset-0 grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none [--column-height:min(75svh,calc(50vw*3.5/2.5),39.6rem)] grid-cols-[auto_clamp(14rem,22vw,20rem)] justify-center max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:justify-stretch max-md:items-stretch max-md:gap-6 max-md:py-10 max-md:px-5"
+            className="group absolute inset-0 grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:justify-stretch max-md:items-stretch max-md:gap-6 max-md:py-10 max-md:px-5"
             data-visible={open && ready ? "true" : "false"}
             style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
           >
@@ -638,38 +644,38 @@ export function CardGallery({
               </div>
             </aside>
           </div>
-        </div>
-      )}
 
-      {tilt.status === "unprompted" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm px-6">
-          <div className="max-w-sm w-full rounded-xl bg-neutral-900/90 border border-white/10 p-6 text-white text-center">
-            <h2 className="text-lg font-semibold mb-2">
-              Tilt cards with your phone
-            </h2>
-            <p className="text-sm text-white/70 mb-8">
-              Enable motion access to tilt cards by moving your phone. You can
-              still swipe and tap normally.
-            </p>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  void tilt.request();
-                }}
-                className="rounded-full bg-white text-black text-sm font-medium py-3 hover:bg-white/90"
-              >
-                Enable motion
-              </button>
-              <button
-                type="button"
-                onClick={tilt.dismiss}
-                className="rounded-full text-sm text-white/70 py-3 hover:text-white"
-              >
-                Not now
-              </button>
-            </div>
-          </div>
+          {/* Mobile only; on desktop, clicking outside the card or pressing
+              Escape closes it. */}
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={collapse}
+            className="group/close absolute top-[clamp(1rem,3vh,2rem)] right-[clamp(1rem,3vw,2rem)] z-40 grid md:hidden place-items-center size-11 rounded-full text-white bg-transparent cursor-pointer opacity-0 pointer-events-none data-[visible=true]:opacity-100 data-[visible=true]:pointer-events-auto transition-[opacity,background-color] ease-out hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none"
+            data-visible={open && ready ? "true" : "false"}
+            style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
+          >
+            {/* The ring is drawn here rather than as a CSS border: SVG strokes
+                are anti-aliased along the curve, while a 1px border snaps to
+                device pixels and looks jagged at fractional display scaling. */}
+            <svg
+              viewBox="0 0 44 44"
+              className="size-full"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <circle
+                cx="22"
+                cy="22"
+                r="21.5"
+                strokeWidth={1}
+                className="opacity-80 transition-opacity group-hover/close:opacity-100"
+              />
+              <path d="M17 17l10 10M27 17L17 27" strokeWidth={1.5} />
+            </svg>
+          </button>
         </div>
       )}
     </div>
