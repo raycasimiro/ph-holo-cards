@@ -443,7 +443,7 @@ export function CardGallery({
     <div className={className}>
       {/* Row lines come from .card-grid / .card-cell in index.css. */}
       <div
-        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)] sm:border sm:border-white/10"
+        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)]"
         onPointerMove={(event) => {
           // The spotlight is a viewport-fixed background, so client
           // coordinates line it up with the cursor even while scrolling.

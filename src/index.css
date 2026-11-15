@@ -31,12 +31,6 @@
   }
 }
 
-@property --spot {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 0;
-}
-
 @layer components {
   .no-scrollbar {
     scrollbar-width: none;
@@ -46,75 +40,15 @@
   }
 
   .card-grid {
-    --cols: 2;
-    --gap: clamp(0.75rem, 3vw, 2.5rem);
+    --gap: clamp(0.5rem, 1.5vw, 1.25rem);
     --cell-pad: calc(var(--gap) / 4);
     --pad-x: clamp(0.75rem, 4vw, 3rem);
-    --line: rgba(255, 255, 255, 0.05);
     --card-ease: cubic-bezier(0.22, 1, 0.36, 1);
     --card-shadow:
       rgba(0, 0, 0, 0.4) 0px 2px 3px 0px, rgba(0, 0, 0, 0.06) 0px 1px 2px 0px;
     --mx: -9999px;
     --my: -9999px;
-    --spotlight: radial-gradient(
-      280px circle at var(--mx) var(--my),
-      rgb(255 255 255 / calc(var(--spot) * 0.24)),
-      transparent
-    );
     position: relative;
-    isolation: isolate;
-    transition: --spot 300ms var(--card-ease);
-  }
-
-  @media (hover: hover) {
-    .card-grid:hover {
-      --spot: 1;
-    }
-  }
-
-  .card-grid::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: calc(var(--pad-x) - 1px);
-    z-index: -1;
-    pointer-events: none;
-    background-color: var(--line);
-    background-image: var(--spotlight);
-    background-attachment: fixed;
-    mask-image: linear-gradient(
-      to right,
-      #000 1px,
-      transparent 1px,
-      transparent calc(100% - var(--gap) + 1px),
-      #000 calc(100% - var(--gap) + 1px),
-      #000 calc(100% - var(--gap) + 2px),
-      transparent calc(100% - var(--gap) + 2px)
-    );
-    mask-size: calc((100% - 2px + var(--gap)) / var(--cols)) 100%;
-    mask-repeat: repeat-x;
-  }
-
-  @media (width >= 40rem) {
-    .card-grid::after {
-      content: "";
-      position: absolute;
-      inset: -1px;
-      z-index: -1;
-      pointer-events: none;
-      background-image: var(--spotlight);
-      background-attachment: fixed;
-      mask-image:
-        linear-gradient(#000, #000), linear-gradient(#000, #000),
-        linear-gradient(#000, #000), linear-gradient(#000, #000);
-      mask-position: top, bottom, left, right;
-      mask-size:
-        100% 1px,
-        100% 1px,
-        1px 100%,
-        1px 100%;
-      mask-repeat: no-repeat;
-    }
   }
 
   .card-cell {
@@ -164,61 +98,9 @@
     }
   }
 
-  .card-cell::before,
-  .card-cell::after {
-    content: "";
-    position: absolute;
-    left: calc(var(--gap) / -2);
-    right: calc(var(--gap) / -2);
-    height: 1px;
-    z-index: -1;
-    background-color: var(--line);
-    background-image: var(--spotlight);
-    background-attachment: fixed;
-    pointer-events: none;
-  }
-  .card-cell::before {
-    bottom: 100%;
-  }
-  .card-cell::after {
-    top: 100%;
-  }
-
-  @media (width < 48rem) {
-    .card-cell:nth-child(2n + 1)::before,
-    .card-cell:nth-child(2n + 1)::after {
-      left: calc(-1 * var(--pad-x));
-    }
-    .card-cell:nth-child(2n)::before,
-    .card-cell:nth-child(2n)::after {
-      right: calc(-1 * var(--pad-x));
-    }
-    .card-cell:nth-child(2n + 1):last-child::before,
-    .card-cell:nth-child(2n + 1):last-child::after {
-      right: calc(-100% - var(--gap) - var(--pad-x));
-    }
-  }
-
   @media (width >= 48rem) {
     .card-grid {
-      --cols: 3;
       --pad-x: var(--gap);
-    }
-    .card-cell:nth-child(3n + 1)::before,
-    .card-cell:nth-child(3n + 1)::after {
-      left: calc(-1 * var(--pad-x));
-    }
-    .card-cell:nth-child(3n)::before,
-    .card-cell:nth-child(3n)::after {
-      right: calc(-1 * var(--pad-x));
-    }
-    .card-cell:nth-child(3n + 1):last-child::before,
-    .card-cell:nth-child(3n + 1):last-child::after {
-      right: calc(-200% - 2 * var(--gap) - var(--pad-x));
-    }
-    .card-cell:nth-child(3n + 2):last-child::before,
-    .card-cell:nth-child(3n + 2):last-child::after {
-      right: calc(-100% - var(--gap) - var(--pad-x));
     }
   }
 }
