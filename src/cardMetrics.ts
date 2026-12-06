@@ -29,3 +29,11 @@ export function cardCameraDistance(fovDegrees: number, aspect: number) {
     (CARD_WIDTH * CARD_MARGIN) / 2 / (Math.tan(halfFov) * aspect),
   );
 }
+
+// Frame time cap for easing. A hitch (shader compile, texture upload, GC)
+// otherwise hands damp() a huge delta and the animation skips ahead.
+export const MAX_FRAME_DELTA = 1 / 30;
+
+export function frameDelta(delta: number) {
+  return Math.min(delta, MAX_FRAME_DELTA);
+}

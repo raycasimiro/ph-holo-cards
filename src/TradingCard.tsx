@@ -14,11 +14,13 @@ import {
   CARD_WIDTH,
   NO_MASK,
   cardCameraDistance,
+  frameDelta,
 } from "./cardMetrics";
 import FRAME_FRAGMENT from "./shaders/Frame.fragment.glsl";
 import FRAME_VERTEX from "./shaders/Frame.vertex.glsl";
 import PHOTO_FRAGMENT from "./shaders/Photo.fragment.glsl";
 import PHOTO_VERTEX from "./shaders/Photo.vertex.glsl";
+import { prepareFrameTextures, preparePhotoTextures } from "./cardTextures";
 
 const CARD_DEFINES = {
   CARD_W: (CARD_WIDTH / CARD_HEIGHT).toFixed(8),
@@ -155,22 +157,7 @@ function PhotoLayer({
     state.gl.capabilities.getMaxAnisotropy(),
   );
 
-  if (
-    colorMap.flipY ||
-    colorMap.colorSpace !== THREE.SRGBColorSpace ||
-    colorMap.anisotropy !== maxAnisotropy
-  ) {
-    colorMap.flipY = false;
-    colorMap.colorSpace = THREE.SRGBColorSpace;
-    colorMap.anisotropy = maxAnisotropy;
-    colorMap.needsUpdate = true;
-  }
-
-  if (maskMap.flipY || maskMap.colorSpace !== THREE.NoColorSpace) {
-    maskMap.flipY = false;
-    maskMap.colorSpace = THREE.NoColorSpace;
-    maskMap.needsUpdate = true;
-  }
+  preparePhotoTextures(colorMap, maskMap, maxAnisotropy);
 
   const uniforms = useMemo<FoilUniforms>(() => {
     const photoSize = textureSize(colorMap);
@@ -208,8 +195,7 @@ function PhotoLayer({
 
   const layer = useMemo(() => {
     const mesh = gltf.scene.getObjectByProperty("isMesh", true) as
-      | THREE.Mesh
-      | undefined;
+      THREE.Mesh | undefined;
 
     if (!mesh) {
       throw new Error(`${src} contains no mesh`);
@@ -235,7 +221,8 @@ function PhotoLayer({
     };
   }, [gltf, src]);
 
-  useFrame((state, delta) => {
+  useFrame((state, rawDelta) => {
+    const delta = frameDelta(rawDelta);
     const mesh = meshRef.current;
     const material = materialRef.current;
 
@@ -349,19 +336,7 @@ function CardFrame({
     state.gl.capabilities.getMaxAnisotropy(),
   );
 
-  if (
-    frameMap.colorSpace !== THREE.SRGBColorSpace ||
-    frameMap.anisotropy !== maxAnisotropy
-  ) {
-    frameMap.colorSpace = THREE.SRGBColorSpace;
-    frameMap.anisotropy = maxAnisotropy;
-    frameMap.needsUpdate = true;
-  }
-
-  if (maskMap.colorSpace !== THREE.NoColorSpace) {
-    maskMap.colorSpace = THREE.NoColorSpace;
-    maskMap.needsUpdate = true;
-  }
+  prepareFrameTextures(frameMap, maskMap, maxAnisotropy);
 
   const geometry = useMemo(
     () => new RoundedPlaneGeometry(CARD_WIDTH, CARD_HEIGHT, CARD_RADIUS),
@@ -382,7 +357,8 @@ function CardFrame({
     };
   }, [frameMap, maskMap]);
 
-  useFrame((_state, delta) => {
+  useFrame((_state, rawDelta) => {
+    const delta = frameDelta(rawDelta);
     const material = materialRef.current;
 
     if (!material) {
@@ -468,7 +444,8 @@ export function Card({
 
   const tiltLimit = THREE.MathUtils.degToRad(maxTilt);
 
-  useFrame((state, delta) => {
+  useFrame((state, rawDelta) => {
+    const delta = frameDelta(rawDelta);
     const camera = state.camera as THREE.PerspectiveCamera;
 
     camera.position.z = cardCameraDistance(camera.fov, camera.aspect);
@@ -485,20 +462,14 @@ export function Card({
     easing.dampE(group.current.rotation, [tiltX, tiltY, 0], 0.25, delta);
 
     const zoom = zoomSourceRef?.current ?? 1;
-    easing.damp3(
-      group.current.scale,
-      engaged ? 1.04 * zoom : zoom,
-      0.3,
-      delta,
-    );
+    easing.damp3(group.current.scale, engaged ? 1.04 * zoom : zoom, 0.3, delta);
 
     // Pan comes in as screen pixels (from the pinch gesture's origin delta).
     // Convert to world units at the card's depth so 1 finger-pixel ≈ 1
     // screen-pixel of card movement.
     const pan = panSourceRef?.current ?? { x: 0, y: 0 };
     const halfHeight =
-      camera.position.z *
-      Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const halfWidth = halfHeight * camera.aspect;
     const worldPanX = (pan.x / state.size.width) * halfWidth * 2;
     const worldPanY = -(pan.y / state.size.height) * halfHeight * 2;

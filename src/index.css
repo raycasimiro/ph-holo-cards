@@ -56,6 +56,35 @@
     padding: var(--cell-pad);
   }
 
+  /* Blank card shown under the tile's images while they load, so a slow
+     connection shows a card shape rather than a bare shadow. The loaded
+     photo covers it completely. */
+  .card-placeholder {
+    background-color: #22292b;
+    background-image: linear-gradient(
+      160deg,
+      rgb(255 255 255 / 0.1) 0%,
+      rgb(255 255 255 / 0.03) 45%,
+      rgb(0 0 0 / 0.1) 100%
+    );
+  }
+
+  /* Set by markTileImageDone in CardGallery once both images are in. */
+  .card-tile-image {
+    opacity: 0;
+    transition: opacity 200ms ease-out;
+  }
+
+  .card-tile[data-loaded="true"] .card-tile-image {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card-tile-image {
+      transition: none;
+    }
+  }
+
   .card-shine {
     --shine-alpha: 0.4;
     position: absolute;
