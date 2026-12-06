@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   CARD_DEFAULTS,
   CARD_HEIGHT,
@@ -20,17 +19,10 @@ import {
   cardCameraDistance,
   frameDelta,
 } from "./cardMetrics";
+import { cardModelLoader } from "./cardModelLoader";
 import { prepareFrameTextures, preparePhotoTextures } from "./cardTextures";
 import { Card } from "./TradingCard";
 
-// Three masked layers: a soft white overlay highlight, a color-dodge rainbow
-// that tints light and mid tones, and a weak screen rainbow for dark areas
-// (dodge leaves black untouched). They have to be siblings: the mask isolates
-// anything inside a span from the image underneath.
-// A tile's photo and frame stay hidden over the placeholder until both have
-// finished (or failed), then fade in together, so a slow connection never
-// shows a half-built card. Tracked on the DOM rather than in state so image
-// loads don't re-render the gallery.
 const TILE_IMAGE_COUNT = 2;
 
 function markTileImageDone(event: SyntheticEvent<HTMLImageElement>) {
@@ -148,7 +140,6 @@ function MedalHighlights({ medals }: { medals: CardMedal[] }) {
     return null;
   }
 
-  // Most recent first; medals from the same year keep their listed order.
   const sorted = [...medals].sort((a, b) => medalYear(b) - medalYear(a));
 
   return (
@@ -168,7 +159,6 @@ function MedalHighlights({ medals }: { medals: CardMedal[] }) {
 interface CardGalleryProps {
   cards: CardEntry[];
   flightSmoothing?: number;
-  /** Maximum lean, in degrees, while a card flies to and from its tile. */
   flightTilt?: number;
   className?: string;
 }
@@ -182,6 +172,7 @@ interface TileRect {
 
 interface FlightProps {
   rect: TileRect;
+  source?: () => TileRect | null;
   toRef?: RefObject<HTMLElement | null>;
   smoothing: number;
   open: boolean;
@@ -191,12 +182,9 @@ interface FlightProps {
   children: ReactNode;
 }
 
-// Loads a card's files and uploads its textures to the GPU while the canvas
-// is paused, so opening it later doesn't stall on the upload. The loader
-// cache hands the Card the same texture objects, already uploaded.
 function Warm({ card }: { card: CardEntry }) {
   const gl = useThree((state) => state.gl);
-  useLoader(GLTFLoader, card.src);
+  useLoader(cardModelLoader, card.src);
   const [colorMap, maskMap] = useLoader(THREE.TextureLoader, [
     card.texture,
     card.mask ?? NO_MASK,
@@ -220,12 +208,11 @@ function Warm({ card }: { card: CardEntry }) {
   return null;
 }
 
-// On-screen speed, in view heights per second, at which the flight tilt
-// reaches about three quarters of its maximum angle.
 const FLIGHT_TILT_SPEED = 3;
 
 function Flight({
   rect,
+  source,
   toRef,
   smoothing,
   open,
@@ -237,6 +224,11 @@ function Flight({
   const group = useRef<THREE.Group>(null);
   const placed = useRef(false);
   const previous = useRef(new THREE.Vector2());
+  const lastTarget = useRef<{
+    heading: "to" | "from";
+    x: number;
+    y: number;
+  } | null>(null);
   const closed = useRef(false);
 
   const solve = (state: RootState, box: TileRect) => {
@@ -265,7 +257,7 @@ function Flight({
       return;
     }
 
-    const from = solve(state, rect);
+    const from = solve(state, source?.() ?? rect);
 
     const slot = toRef?.current;
     const to = slot
@@ -287,9 +279,19 @@ function Flight({
       previous.current.set(from.x, from.y);
     }
 
-    // Until the card has drawn a few frames, hold it exactly over the tile
-    // so the swap from the 2D tile is invisible.
-    const target = open && launched ? to : from;
+    const heading = open && launched ? "to" : "from";
+    const target = heading === "to" ? to : from;
+
+    const last = lastTarget.current;
+    if (last && last.heading === heading) {
+      const dx = target.x - last.x;
+      const dy = target.y - last.y;
+      flight.position.x += dx;
+      flight.position.y += dy;
+      previous.current.x += dx;
+      previous.current.y += dy;
+    }
+    lastTarget.current = { heading, x: target.x, y: target.y };
 
     const movingPosition = easing.damp3(
       flight.position,
@@ -304,9 +306,6 @@ function Flight({
       delta,
     );
 
-    // Lean into the motion: tilt follows the card's on-screen velocity, so it
-    // builds as the card leaves, eases off as it lands, and mirrors itself on
-    // the way back. tanh caps it softly at the configured angle.
     const camera = state.camera as THREE.PerspectiveCamera;
     const viewHeight =
       2 *
@@ -329,8 +328,6 @@ function Flight({
       delta,
     );
 
-    // Wait for the lean to settle too, so the card is flat when the 2D tile
-    // takes over again.
     if (
       !open &&
       !movingPosition &&
@@ -346,9 +343,6 @@ function Flight({
   return <group ref={group}>{children}</group>;
 }
 
-// Fires once the card has actually been drawn for a few frames: the first
-// ones pay for shader compiles and texture uploads, and hiding the tile
-// before then shows a blank or half-flown card.
 const WARMUP_FRAMES = 3;
 
 function Ready({ onReady }: { onReady: () => void }) {
@@ -367,8 +361,8 @@ function Ready({ onReady }: { onReady: () => void }) {
 
 export function CardGallery({
   cards,
-  flightSmoothing = 0.12,
-  flightTilt = 20,
+  flightSmoothing = 0.18,
+  flightTilt = 42,
   className = "",
 }: CardGalleryProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -377,6 +371,7 @@ export function CardGallery({
   const [ready, setReady] = useState(false);
   const [pinching, setPinching] = useState(false);
   const [warm, setWarm] = useState<CardEntry | null>(null);
+  const [queued, setQueued] = useState<CardEntry | null>(null);
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
@@ -384,6 +379,23 @@ export function CardGallery({
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const preloadModels = () => {
+      for (const card of cards) {
+        useLoader.preload(cardModelLoader, card.src);
+      }
+    };
+
+    if (document.readyState === "complete") {
+      preloadModels();
+      return;
+    }
+
+    window.addEventListener("load", preloadModels, { once: true });
+
+    return () => window.removeEventListener("load", preloadModels);
+  }, [cards]);
 
   const bindPinch = usePinch(
     ({ offset: [s], origin: [ox, oy], first, last, active }) => {
@@ -395,8 +407,6 @@ export function CardGallery({
         setPinching(false);
       }
 
-      // While pinching, follow the gesture; on release, spring back to 1x
-      // and re-centre. Card's easing on scale and position smooths both.
       zoomRef.current = active ? s : 1;
       panRef.current =
         active && panStartRef.current
@@ -426,6 +436,18 @@ export function CardGallery({
   };
 
   const activate = (card: CardEntry) => {
+    if (card.id === activeId) {
+      setQueued(null);
+      setOpen(true);
+      return;
+    }
+
+    if (activeId) {
+      setQueued(card);
+      setWarm(card);
+      return;
+    }
+
     const measured = measure(card.id);
 
     if (!measured) {
@@ -455,6 +477,15 @@ export function CardGallery({
     panRef.current = { x: 0, y: 0 };
     panStartRef.current = null;
   }, []);
+
+  useEffect(() => {
+    if (activeId || !queued) {
+      return;
+    }
+
+    setQueued(null);
+    activate(queued);
+  }, [activeId, queued]);
 
   const onReady = useCallback(() => {
     setReady(true);
@@ -520,7 +551,7 @@ export function CardGallery({
   }, [activeId]);
 
   useEffect(() => {
-    if (!activeId) {
+    if (!activeId || !open) {
       return;
     }
 
@@ -534,10 +565,10 @@ export function CardGallery({
     window.addEventListener("keydown", onKeyDown);
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeId, collapse]);
+  }, [activeId, open, collapse]);
 
   useEffect(() => {
-    if (!activeId) {
+    if (!activeId || !open) {
       return;
     }
 
@@ -562,18 +593,15 @@ export function CardGallery({
       body.style.width = previousBodyWidth;
       window.scrollTo(0, scrollY);
     };
-  }, [activeId]);
+  }, [activeId, open]);
 
   const active = cards.find((card) => card.id === activeId) ?? null;
 
   return (
     <div className={className}>
-      {/* Row lines come from .card-grid / .card-cell in index.css. */}
       <div
         className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)]"
         onPointerMove={(event) => {
-          // The spotlight is a viewport-fixed background, so client
-          // coordinates line it up with the cursor even while scrolling.
           if (event.pointerType !== "mouse") return;
           const { style } = event.currentTarget;
           style.setProperty("--mx", `${event.clientX}px`);
@@ -584,7 +612,7 @@ export function CardGallery({
           <div key={card.id} className="card-cell">
             <button
               type="button"
-              className="card-tile relative block w-full aspect-2.5/3.5 p-0 border-0 card-placeholder cursor-pointer overflow-hidden rounded-[5%/calc(5%*(2.5/3.5))] shadow-(--card-shadow)"
+              className="card-tile relative block w-full aspect-2.5/3.5 p-0 border-0 card-placeholder cursor-pointer overflow-hidden rounded-[5%/calc(5%*(2.5/3.5))]"
               ref={(element) => {
                 if (element) {
                   tiles.current.set(card.id, element);
@@ -607,8 +635,6 @@ export function CardGallery({
                 onLoad={markTileImageDone}
                 onError={markTileImageDone}
               />
-              {/* Hover shine, shown only through the same foil masks the 3D
-                  card uses: the photo's background, then the frame. */}
               {card.mask && <CardShine mask={card.mask} />}
               <img
                 className="card-tile-image absolute inset-0 block w-full h-full"
@@ -618,19 +644,28 @@ export function CardGallery({
                 onError={markTileImageDone}
               />
               {card.frameMask && <CardShine mask={card.frameMask} />}
+              {(queued?.id === card.id ||
+                (activeId === card.id && open && !ready)) && (
+                <span
+                  className="card-spinner"
+                  role="status"
+                  aria-label="Loading card"
+                />
+              )}
             </button>
           </div>
         ))}
       </div>
 
-      {/* Always mounted so the WebGL context, compiled shaders and uploaded
-          textures survive between opens. While closed it is hidden, ignores
-          pointers and the canvas stops rendering. */}
       <div
         {...bindPinch()}
         aria-hidden={active ? undefined : true}
         className={`fixed inset-0 touch-none overscroll-contain [--column-height:min(75svh,calc(50vw*3.5/2.5),44rem)] [--panel-width:clamp(14rem,22vw,20rem)] ${
-          active ? "" : "invisible pointer-events-none"
+          active
+            ? open
+              ? ""
+              : "pointer-events-none"
+            : "invisible pointer-events-none"
         }`}
       >
         <div
@@ -653,9 +688,8 @@ export function CardGallery({
           frameloop={active ? "always" : "never"}
           onPointerMissed={collapse}
           style={{
-            // Hidden until the card has drawn: the canvas otherwise shows
-            // its last frame from the previous open.
             visibility: ready ? "visible" : "hidden",
+            ...(open ? {} : { pointerEvents: "none" }),
             ...(pinching ? { zIndex: 30 } : {}),
           }}
         >
@@ -669,6 +703,7 @@ export function CardGallery({
               <Flight
                 key={active.id}
                 rect={rect}
+                source={() => measure(active.id)}
                 toRef={slotRef}
                 smoothing={flightSmoothing}
                 open={open}
@@ -716,16 +751,14 @@ export function CardGallery({
               data-visible={open && ready ? "true" : "false"}
               style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
             >
-              {/* card slot */}
               <div
                 ref={slotRef}
                 className="aspect-2.5/3.5 h-(--column-height) max-md:self-center max-md:h-auto max-md:w-[min(100%,calc(55svh*2.5/3.5))] max-md:justify-self-center"
                 aria-hidden="true"
               />
-              {/* text panel */}
               <aside
                 ref={panelRef}
-                className="no-scrollbar text-white/92 font-[system-ui,-apple-system,'Segoe_UI',sans-serif] flex flex-col max-md:justify-start justify-between gap-[clamp(1rem,2.5vh,2rem)] h-(--column-height) overflow-y-auto pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0"
+                className="no-scrollbar text-white/92 font-[system-ui,-apple-system,'Segoe_UI',sans-serif] flex flex-col max-md:justify-start justify-between gap-[clamp(1rem,2.5vh,2rem)] h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0"
               >
                 <div>
                   <h2 className="m-0 mb-2 text-2xl leading-[1.55] text-white font-bold">
@@ -775,8 +808,6 @@ export function CardGallery({
               </aside>
             </div>
 
-            {/* Mobile only; on desktop, clicking outside the card or pressing
-              Escape closes it. */}
             <button
               type="button"
               aria-label="Close"
@@ -785,9 +816,6 @@ export function CardGallery({
               data-visible={open && ready ? "true" : "false"}
               style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
             >
-              {/* The ring is drawn here rather than as a CSS border: SVG strokes
-                are anti-aliased along the curve, while a 1px border snaps to
-                device pixels and looks jagged at fractional display scaling. */}
               <svg
                 viewBox="0 0 44 44"
                 className="size-full"

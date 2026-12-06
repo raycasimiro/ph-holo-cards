@@ -31,7 +31,6 @@ void main() {
     vec3(2.2)
   );
 
-  // The artwork's alpha carries through untouched, so the window stays open
   gl_FragColor = vec4(lit, art.a);
 
   #include <tonemapping_fragment>

@@ -1,8 +1,5 @@
 import * as THREE from "three";
 
-// Sampling settings the shaders expect. Shared with the gallery's hover
-// warm-up, which uploads textures ahead of time: both must agree, or the
-// upload is thrown away and redone when the card opens.
 export function preparePhotoTextures(
   colorMap: THREE.Texture,
   maskMap: THREE.Texture,

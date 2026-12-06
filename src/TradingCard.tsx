@@ -6,7 +6,7 @@ import { RoundedPlaneGeometry } from "maath/geometry";
 import type { RefObject } from "react";
 import { useMemo, useRef } from "react";
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { cardModelLoader } from "./cardModelLoader";
 import {
   CARD_DEFAULTS,
   CARD_HEIGHT,
@@ -142,7 +142,7 @@ function PhotoLayer({
   foilBandContrast,
   cardPointer,
 }: PhotoLayerProps) {
-  const gltf = useLoader(GLTFLoader, src);
+  const gltf = useLoader(cardModelLoader, src);
   const [colorMap, maskMap] = useLoader(THREE.TextureLoader, [
     texture,
     mask ?? NO_MASK,
@@ -258,7 +258,6 @@ function PhotoLayer({
 
     easing.damp(liveRelief, "current", open ? relief : 0, settle * 0.8, delta);
 
-    // A floor keeps the local matrix from going singular at exactly zero
     const liveDepth = Math.max(liveRelief.current, 1e-4);
 
     const depthPerScale = liveDepth * layer.depthSpan;
@@ -464,9 +463,6 @@ export function Card({
     const zoom = zoomSourceRef?.current ?? 1;
     easing.damp3(group.current.scale, engaged ? 1.04 * zoom : zoom, 0.3, delta);
 
-    // Pan comes in as screen pixels (from the pinch gesture's origin delta).
-    // Convert to world units at the card's depth so 1 finger-pixel ≈ 1
-    // screen-pixel of card movement.
     const pan = panSourceRef?.current ?? { x: 0, y: 0 };
     const halfHeight =
       camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);

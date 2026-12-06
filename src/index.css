@@ -44,8 +44,6 @@
     --cell-pad: calc(var(--gap) / 4);
     --pad-x: clamp(0.75rem, 4vw, 3rem);
     --card-ease: cubic-bezier(0.22, 1, 0.36, 1);
-    --card-shadow:
-      rgba(0, 0, 0, 0.4) 0px 2px 3px 0px, rgba(0, 0, 0, 0.06) 0px 1px 2px 0px;
     --mx: -9999px;
     --my: -9999px;
     position: relative;
@@ -56,9 +54,6 @@
     padding: var(--cell-pad);
   }
 
-  /* Blank card shown under the tile's images while they load, so a slow
-     connection shows a card shape rather than a bare shadow. The loaded
-     photo covers it completely. */
   .card-placeholder {
     background-color: #22292b;
     background-image: linear-gradient(
@@ -69,7 +64,6 @@
     );
   }
 
-  /* Set by markTileImageDone in CardGallery once both images are in. */
   .card-tile-image {
     opacity: 0;
     transition: opacity 200ms ease-out;
@@ -82,6 +76,50 @@
   @media (prefers-reduced-motion: reduce) {
     .card-tile-image {
       transition: none;
+    }
+  }
+
+  .card-spinner {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    opacity: 0;
+    animation: card-spinner-in 200ms ease-out 250ms forwards;
+  }
+
+  .card-spinner::before {
+    content: "";
+    width: clamp(1.5rem, 18%, 2.75rem);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 5px solid rgb(255 255 255 / 0.25);
+    border-top-color: #fff;
+    animation: card-spinner-turn 700ms linear infinite;
+  }
+
+  @keyframes card-spinner-in {
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes card-spinner-turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card-spinner::before {
+      animation: card-spinner-pulse 1.6s ease-in-out infinite;
+    }
+  }
+
+  @keyframes card-spinner-pulse {
+    50% {
+      opacity: 0.4;
     }
   }
 
@@ -104,8 +142,6 @@
     transition: opacity 300ms var(--card-ease);
   }
 
-  /* Screen lifts dark pixels far more than bright ones, so this mostly shows
-     where the overlay layer can't. Raise the alpha to make it stronger. */
   .card-tile:focus-visible .card-shine {
     background-image: radial-gradient(
       circle at 50% 45%,
@@ -130,14 +166,6 @@
     }
   }
 
-  /* Rainbow foil layers: the 3D card's sunpillar colors at the same 133deg,
-     multiplied by a gray-to-black spotlight. Black is a no-op under both
-     blends below, so only the area around the pointer tints, and the bands
-     slide against the pointer like the 3D foil. Same pairing as holo.glsl:
-     - dodge tints light and mid tones with the rainbow (does nothing on black)
-     - screen fills in the dark areas (would wash light areas toward white,
-       so it's kept weak)
-     --rainbow-strength is the spotlight's centre gray: higher is stronger. */
   .card-shine-rainbow {
     --rainbow: repeating-linear-gradient(
       133deg,
