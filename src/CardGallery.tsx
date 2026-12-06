@@ -688,6 +688,15 @@ export function CardGallery({
           frameloop={active ? "always" : "never"}
           onPointerMissed={collapse}
           style={{
+            // Sized to the largest viewport (browser toolbars hidden) so it
+            // doesn't resize, and jump mid-flight, when a phone's address bar
+            // collapses on scroll. Card positions are measured from the top,
+            // so the extra height at the bottom changes nothing.
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: "100%",
+            height: "100lvh",
             visibility: ready ? "visible" : "hidden",
             ...(open ? {} : { pointerEvents: "none" }),
             ...(pinching ? { zIndex: 30 } : {}),
