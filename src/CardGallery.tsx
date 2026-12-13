@@ -2,7 +2,12 @@ import type { RootState } from "@react-three/fiber";
 import { Canvas, useFrame, useLoader, useThree } from "@react-three/fiber";
 import { usePinch } from "@use-gesture/react";
 import * as easing from "maath/easing";
-import type { ReactNode, RefObject, SyntheticEvent } from "react";
+import type {
+  CSSProperties,
+  ReactNode,
+  RefObject,
+  SyntheticEvent,
+} from "react";
 import {
   Suspense,
   useCallback,
@@ -12,15 +17,17 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
+import type { TileRect } from "./cardMetrics";
 import {
   CARD_DEFAULTS,
-  CARD_HEIGHT,
   NO_MASK,
   cardCameraDistance,
   frameDelta,
+  tileToWorld,
 } from "./cardMetrics";
 import { cardModelLoader } from "./cardModelLoader";
 import { prepareFrameTextures, preparePhotoTextures } from "./cardTextures";
+import { PackIntro } from "./PackIntro";
 import { Card } from "./TradingCard";
 
 const TILE_IMAGE_COUNT = 2;
@@ -163,13 +170,6 @@ interface CardGalleryProps {
   className?: string;
 }
 
-interface TileRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 interface FlightProps {
   rect: TileRect;
   source?: () => TileRect | null;
@@ -177,6 +177,7 @@ interface FlightProps {
   smoothing: number;
   open: boolean;
   launched: boolean;
+  hold?: boolean;
   tilt: number;
   onClosed: () => void;
   children: ReactNode;
@@ -217,6 +218,7 @@ function Flight({
   smoothing,
   open,
   launched,
+  hold = false,
   tilt,
   onClosed,
   children,
@@ -231,23 +233,8 @@ function Flight({
   } | null>(null);
   const closed = useRef(false);
 
-  const solve = (state: RootState, box: TileRect) => {
-    const camera = state.camera as THREE.PerspectiveCamera;
-
-    const distance = cardCameraDistance(camera.fov, camera.aspect);
-    const halfHeight =
-      distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-    const halfWidth = halfHeight * camera.aspect;
-
-    const ndcX = ((box.x + box.width / 2) / state.size.width) * 2 - 1;
-    const ndcY = -(((box.y + box.height / 2) / state.size.height) * 2 - 1);
-
-    return {
-      x: ndcX * halfWidth,
-      y: ndcY * halfHeight,
-      scale: ((box.height / state.size.height) * 2 * halfHeight) / CARD_HEIGHT,
-    };
-  };
+  const solve = (state: RootState, box: TileRect) =>
+    tileToWorld(state.camera as THREE.PerspectiveCamera, state.size, box);
 
   useFrame((state, rawDelta) => {
     const delta = frameDelta(rawDelta);
@@ -279,7 +266,7 @@ function Flight({
       previous.current.set(from.x, from.y);
     }
 
-    const heading = open && launched ? "to" : "from";
+    const heading = (open && launched) || hold ? "to" : "from";
     const target = heading === "to" ? to : from;
 
     const last = lastTarget.current;
@@ -330,6 +317,7 @@ function Flight({
 
     if (
       !open &&
+      !hold &&
       !movingPosition &&
       !movingScale &&
       !movingRotation &&
@@ -359,6 +347,46 @@ function Ready({ onReady }: { onReady: () => void }) {
   return null;
 }
 
+function useScrollLock(locked: boolean) {
+  useEffect(() => {
+    if (!locked) {
+      return;
+    }
+
+    const root = document.documentElement;
+    const body = document.body;
+    const scrollY = window.scrollY;
+
+    const previousRootOverflow = root.style.overflow;
+    const previousBodyPosition = body.style.position;
+    const previousBodyTop = body.style.top;
+    const previousBodyWidth = body.style.width;
+
+    root.style.overflow = "hidden";
+    body.style.position = "fixed";
+    body.style.top = `-${scrollY}px`;
+    body.style.width = "100%";
+
+    return () => {
+      root.style.overflow = previousRootOverflow;
+      body.style.position = previousBodyPosition;
+      body.style.top = previousBodyTop;
+      body.style.width = previousBodyWidth;
+      window.scrollTo(0, scrollY);
+    };
+  }, [locked]);
+}
+
+const DISMISS_MS = 320;
+
+function isMobileViewer() {
+  return window.matchMedia("(width < 48rem)").matches;
+}
+
+function prefersReducedMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 export function CardGallery({
   cards,
   flightSmoothing = 0.18,
@@ -368,10 +396,13 @@ export function CardGallery({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [rect, setRect] = useState<TileRect | null>(null);
   const [open, setOpen] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const [ready, setReady] = useState(false);
   const [pinching, setPinching] = useState(false);
   const [warm, setWarm] = useState<CardEntry | null>(null);
   const [queued, setQueued] = useState<CardEntry | null>(null);
+  const [intro, setIntro] = useState(() => !prefersReducedMotion());
+  const [landed, setLanded] = useState<ReadonlySet<string>>(() => new Set());
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
@@ -438,6 +469,7 @@ export function CardGallery({
   const activate = (card: CardEntry) => {
     if (card.id === activeId) {
       setQueued(null);
+      setDismissing(false);
       setOpen(true);
       return;
     }
@@ -466,10 +498,12 @@ export function CardGallery({
     }
 
     setRect(measure(activeId) ?? rect);
+    setDismissing(isMobileViewer());
     setOpen(false);
   };
 
   const finish = useCallback(() => {
+    setDismissing(false);
     setActiveId(null);
     setRect(null);
     setReady(false);
@@ -477,6 +511,19 @@ export function CardGallery({
     panRef.current = { x: 0, y: 0 };
     panStartRef.current = null;
   }, []);
+
+  useEffect(() => {
+    if (!dismissing) {
+      return;
+    }
+
+    const timer = window.setTimeout(
+      finish,
+      prefersReducedMotion() ? 0 : DISMISS_MS * 3,
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [dismissing, finish]);
 
   useEffect(() => {
     if (activeId || !queued) {
@@ -567,35 +614,24 @@ export function CardGallery({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeId, open, collapse]);
 
-  useEffect(() => {
-    if (!activeId || !open) {
-      return;
-    }
+  useScrollLock(intro || Boolean(activeId && open));
 
-    const root = document.documentElement;
-    const body = document.body;
-    const scrollY = window.scrollY;
+  const onIntroLand = useCallback((id: string) => {
+    setLanded((previous) => new Set(previous).add(id));
+  }, []);
 
-    const previousRootOverflow = root.style.overflow;
-    const previousBodyPosition = body.style.position;
-    const previousBodyTop = body.style.top;
-    const previousBodyWidth = body.style.width;
-
-    root.style.overflow = "hidden";
-    body.style.position = "fixed";
-    body.style.top = `-${scrollY}px`;
-    body.style.width = "100%";
-
-    return () => {
-      root.style.overflow = previousRootOverflow;
-      body.style.position = previousBodyPosition;
-      body.style.top = previousBodyTop;
-      body.style.width = previousBodyWidth;
-      window.scrollTo(0, scrollY);
-    };
-  }, [activeId, open]);
+  const onIntroDone = useCallback(() => {
+    setIntro(false);
+  }, []);
 
   const active = cards.find((card) => card.id === activeId) ?? null;
+  const shown = (open || dismissing) && ready ? "true" : "false";
+  const slide: CSSProperties = dismissing
+    ? {
+        transform: "translateX(-12%)",
+        transition: `transform ${DISMISS_MS}ms ease-in`,
+      }
+    : {};
 
   return (
     <div className={className}>
@@ -622,7 +658,10 @@ export function CardGallery({
               }}
               style={{
                 visibility:
-                  activeId === card.id && ready ? "hidden" : "visible",
+                  (intro && !landed.has(card.id)) ||
+                  (activeId === card.id && ready && !dismissing)
+                    ? "hidden"
+                    : "visible",
               }}
               onClick={() => activate(card)}
               onPointerEnter={() => setWarm(card)}
@@ -632,6 +671,7 @@ export function CardGallery({
                 className="card-tile-image absolute inset-0 block w-full h-full object-cover"
                 src={card.preview ?? card.texture}
                 alt=""
+                draggable={false}
                 onLoad={markTileImageDone}
                 onError={markTileImageDone}
               />
@@ -640,6 +680,7 @@ export function CardGallery({
                 className="card-tile-image absolute inset-0 block w-full h-full"
                 src={card.frame}
                 alt=""
+                draggable={false}
                 onLoad={markTileImageDone}
                 onError={markTileImageDone}
               />
@@ -657,6 +698,26 @@ export function CardGallery({
         ))}
       </div>
 
+      {!intro && (
+        <footer className="flex flex-col items-center gap-1 text-center text-xs sm:text-sm text-white/50 sm:pt-0 pt-5 pb-10 sm:pb-20">
+          <img
+            src={`${import.meta.env.BASE_URL}raycasimiro.svg`}
+            alt="Ray Casimiro logo"
+            className="mb-3 h-10 w-auto opacity-50"
+            draggable={false}
+          />
+          <p>A passion project by Ray Casimiro</p>
+          <a
+            href="https://www.raycasimiro.com/?utm_source=team-pinas-holo-cards&utm_medium=footer"
+            target="_blank"
+            rel="noopener"
+            className="text-white/50 underline transition-colors hover:text-white"
+          >
+            raycasimiro.com
+          </a>
+        </footer>
+      )}
+
       <div
         {...bindPinch()}
         aria-hidden={active ? undefined : true}
@@ -667,17 +728,34 @@ export function CardGallery({
               : "pointer-events-none"
             : "invisible pointer-events-none"
         }`}
+        onTransitionEnd={(event) => {
+          if (
+            dismissing &&
+            event.target === event.currentTarget &&
+            event.propertyName === "opacity"
+          ) {
+            finish();
+          }
+        }}
+        style={
+          dismissing
+            ? {
+                opacity: 0,
+                transition: `opacity ${DISMISS_MS}ms ease-in`,
+              }
+            : undefined
+        }
       >
         <div
           className="absolute inset-0 bg-black/85 [backdrop-filter:blur(4px)] pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
-          data-visible={open && ready ? "true" : "false"}
+          data-visible={shown}
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
 
         <div
           ref={glowRef}
           className="absolute inset-0 mix-blend-screen pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out will-change-[opacity] motion-reduce:transition-none [background:radial-gradient(circle_at_calc(var(--glow-cx,50%)+var(--tilt-x,0)*18%)_calc(var(--glow-cy,50%)-var(--tilt-y,0)*18%),rgba(255,150,235,0.18)_0%,rgba(240,120,220,0.08)_22%,rgba(220,90,200,0.05)_45%,transparent_100%)]"
-          data-visible={open && ready ? "true" : "false"}
+          data-visible={shown}
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
 
@@ -688,16 +766,13 @@ export function CardGallery({
           frameloop={active ? "always" : "never"}
           onPointerMissed={collapse}
           style={{
-            // Sized to the largest viewport (browser toolbars hidden) so it
-            // doesn't resize, and jump mid-flight, when a phone's address bar
-            // collapses on scroll. Card positions are measured from the top,
-            // so the extra height at the bottom changes nothing.
             position: "absolute",
             top: 0,
             left: 0,
             width: "100%",
             height: "100lvh",
             visibility: ready ? "visible" : "hidden",
+            ...slide,
             ...(open ? {} : { pointerEvents: "none" }),
             ...(pinching ? { zIndex: 30 } : {}),
           }}
@@ -717,11 +792,12 @@ export function CardGallery({
                 smoothing={flightSmoothing}
                 open={open}
                 launched={ready}
+                hold={dismissing}
                 tilt={flightTilt}
                 onClosed={finish}
               >
                 <Card
-                  open={open && ready}
+                  open={(open || dismissing) && ready}
                   settle={flightSmoothing}
                   tiltTargetRef={glowRef}
                   zoomSourceRef={zoomRef}
@@ -757,8 +833,11 @@ export function CardGallery({
           <>
             <div
               className="group absolute inset-0 grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:justify-stretch max-md:items-stretch max-md:gap-6 max-md:py-10 max-md:px-5"
-              data-visible={open && ready ? "true" : "false"}
-              style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
+              data-visible={shown}
+              style={{
+                transitionDuration: `${flightSmoothing * 1000}ms`,
+                ...slide,
+              }}
             >
               <div
                 ref={slotRef}
@@ -822,8 +901,11 @@ export function CardGallery({
               aria-label="Close"
               onClick={collapse}
               className="group/close absolute top-[clamp(1rem,3vh,2rem)] right-[clamp(1rem,3vw,2rem)] z-40 grid md:hidden place-items-center size-11 rounded-full text-white bg-transparent cursor-pointer opacity-0 pointer-events-none data-[visible=true]:opacity-100 data-[visible=true]:pointer-events-auto transition-[opacity,background-color] ease-out hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none"
-              data-visible={open && ready ? "true" : "false"}
-              style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
+              data-visible={shown}
+              style={{
+                transitionDuration: `${flightSmoothing * 1000}ms`,
+                ...slide,
+              }}
             >
               <svg
                 viewBox="0 0 44 44"
@@ -846,6 +928,15 @@ export function CardGallery({
           </>
         )}
       </div>
+
+      {intro && (
+        <PackIntro
+          cards={cards}
+          measure={measure}
+          onLand={onIntroLand}
+          onDone={onIntroDone}
+        />
+      )}
     </div>
   );
 }

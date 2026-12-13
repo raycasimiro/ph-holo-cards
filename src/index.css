@@ -7,9 +7,8 @@
     height: 100%;
   }
 
-  body {
-    margin: 0;
-    background:
+  :root {
+    --page-bg:
       radial-gradient(
         circle at 20% 25%,
         rgba(110, 46, 160, 0.28) 0%,
@@ -26,6 +25,11 @@
         transparent 55%
       ),
       linear-gradient(135deg, #090b18 0%, #10142b 45%, #070811 100%);
+  }
+
+  body {
+    margin: 0;
+    background: var(--page-bg);
     background-attachment: fixed;
     background-color: #070811;
   }
@@ -67,6 +71,9 @@
   .card-tile-image {
     opacity: 0;
     transition: opacity 200ms ease-out;
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-touch-callout: none;
   }
 
   .card-tile[data-loaded="true"] .card-tile-image {
@@ -109,6 +116,55 @@
     to {
       transform: rotate(360deg);
     }
+  }
+
+  .pack-loading {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    background: var(--page-bg);
+    background-color: #070811;
+    transition: opacity 400ms ease-out;
+  }
+
+  .pack-loading[data-ready="true"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .pack-loading-ring {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 8.25rem;
+    aspect-ratio: 1;
+    color: #fff;
+    font-size: 1.25rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    animation: card-spinner-in 200ms ease-out 250ms forwards;
+  }
+
+  .pack-loading-meter {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+    fill: none;
+    stroke-width: 5.3;
+  }
+
+  .pack-loading-track {
+    stroke: rgb(255 255 255 / 0.2);
+  }
+
+  .pack-loading-fill {
+    stroke: #fff;
+    stroke-linecap: round;
   }
 
   @media (prefers-reduced-motion: reduce) {

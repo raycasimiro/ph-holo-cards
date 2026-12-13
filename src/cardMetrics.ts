@@ -30,6 +30,33 @@ export function cardCameraDistance(fovDegrees: number, aspect: number) {
   );
 }
 
+export interface TileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function tileToWorld(
+  camera: THREE.PerspectiveCamera,
+  size: { width: number; height: number },
+  box: TileRect,
+) {
+  const distance = cardCameraDistance(camera.fov, camera.aspect);
+  const halfHeight =
+    distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  const halfWidth = halfHeight * camera.aspect;
+
+  const ndcX = ((box.x + box.width / 2) / size.width) * 2 - 1;
+  const ndcY = -(((box.y + box.height / 2) / size.height) * 2 - 1);
+
+  return {
+    x: ndcX * halfWidth,
+    y: ndcY * halfHeight,
+    scale: ((box.height / size.height) * 2 * halfHeight) / CARD_HEIGHT,
+  };
+}
+
 export const MAX_FRAME_DELTA = 1 / 30;
 
 export function frameDelta(delta: number) {
