@@ -355,24 +355,19 @@ function useScrollLock(locked: boolean) {
 
     const root = document.documentElement;
     const body = document.body;
-    const scrollY = window.scrollY;
 
     const previousRootOverflow = root.style.overflow;
-    const previousBodyPosition = body.style.position;
-    const previousBodyTop = body.style.top;
-    const previousBodyWidth = body.style.width;
+    const previousBodyOverflow = body.style.overflow;
+    const previousOverscroll = root.style.overscrollBehavior;
 
     root.style.overflow = "hidden";
-    body.style.position = "fixed";
-    body.style.top = `-${scrollY}px`;
-    body.style.width = "100%";
+    body.style.overflow = "hidden";
+    root.style.overscrollBehavior = "none";
 
     return () => {
       root.style.overflow = previousRootOverflow;
-      body.style.position = previousBodyPosition;
-      body.style.top = previousBodyTop;
-      body.style.width = previousBodyWidth;
-      window.scrollTo(0, scrollY);
+      body.style.overflow = previousBodyOverflow;
+      root.style.overscrollBehavior = previousOverscroll;
     };
   }, [locked]);
 }

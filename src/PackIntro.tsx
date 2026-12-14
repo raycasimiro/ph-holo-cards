@@ -358,7 +358,7 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
         <div
           className="pointer-events-none absolute inset-x-0 z-1 flex justify-center transition-opacity duration-300 ease-out"
           style={{
-            top: "calc(54lvh + min(25lvh, 51.5vw) + 6rem)",
+            top: "calc(54lvh + min(25lvh, 51.5vw) + 3rem)",
             opacity: opened ? 0 : 1,
           }}
         >
