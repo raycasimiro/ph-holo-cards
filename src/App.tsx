@@ -1,4 +1,5 @@
 import { OverlayScrollbars } from "overlayscrollbars";
+import { DebugOverlay, debugEnabled } from "./DebugOverlay";
 import { useEffect } from "react";
 import type { CardEntry } from "./CardGallery";
 import { CardGallery } from "./CardGallery";
@@ -134,12 +135,24 @@ const CARDS: CardEntry[] = [
 
 function App() {
   useEffect(() => {
-    const instance = OverlayScrollbars(document.body, {});
+    // Skip custom scrollbars where the native ones already overlay the page
+    // (iOS, Android, macOS by default). On iOS Safari 26 OverlayScrollbars'
+    // scroll viewport stops at the top of the floating toolbar, which clips
+    // the gallery there until it re-measures.
+    const instance = OverlayScrollbars(
+      { target: document.body, cancel: { nativeScrollbarsOverlaid: true } },
+      {},
+    );
 
     return () => instance.destroy();
   }, []);
 
-  return <CardGallery cards={CARDS} />;
+  return (
+    <>
+      <CardGallery cards={CARDS} />
+      {debugEnabled() && <DebugOverlay />}
+    </>
+  );
 }
 
 export default App;

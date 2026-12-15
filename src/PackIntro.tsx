@@ -89,6 +89,10 @@ const BURST_FADE_START = 0.6;
 const BURST_FADE_END = 1.3;
 
 const PACK_SHARE_OF_VIEW_HEIGHT = 0.5;
+// The canvas runs this far past the bottom of 100lvh so it also covers the
+// strip under iOS Safari 26's floating toolbar, which 100lvh stops short of.
+// The camera keeps framing the 100lvh area, so the layout doesn't move.
+const OVERSCAN_PX = 160;
 const PACK_MAX_SHARE_OF_VIEW_WIDTH = 0.72;
 const CARD_WIDTH_IN_PACK_WIDTHS = 0.85;
 const STIFFNESS = 70;
@@ -216,6 +220,7 @@ interface PackIntroProps {
 }
 
 export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
+  const [pageTop] = useState(() => window.scrollY);
   const control = useRef<IntroControl>({ autoTear: false });
   const [ready, setReady] = useState(false);
   const [filesDone, setFilesDone] = useState(0);
@@ -294,7 +299,13 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
   }, [onDone, revealed, promptingSound]);
 
   return (
-    <div className="fixed inset-0 z-50 touch-none select-none overscroll-contain">
+    // Absolute at the current scroll position, not fixed: iOS Safari 26 clips
+    // fixed elements at the top of its floating toolbar, which cut off the
+    // flying cards there. Scrolling is locked while the intro runs.
+    <div
+      className="absolute inset-x-0 h-lvh z-50 touch-none select-none overscroll-contain"
+      style={{ top: pageTop }}
+    >
       <Canvas
         flat
         dpr={[1, 2]}
@@ -304,7 +315,7 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
           top: 0,
           left: 0,
           width: "100%",
-          height: "100lvh",
+          height: `calc(100lvh + ${OVERSCAN_PX}px)`,
           touchAction: "none",
         }}
       >
@@ -829,6 +840,29 @@ function IntroScene({
     const now = clock.current;
 
     const camera = frameState.camera as THREE.PerspectiveCamera;
+    // Frame the 100lvh area and let the overscan extend the picture below it.
+    const size = {
+      width: frameState.size.width,
+      height: Math.max(frameState.size.height - OVERSCAN_PX, 1),
+    };
+    const overscan = frameState.size.height / size.height;
+    const aspect = size.width / size.height;
+    if (
+      camera.aspect !== aspect ||
+      camera.view?.fullHeight !== size.height ||
+      camera.view?.height !== frameState.size.height
+    ) {
+      camera.aspect = aspect;
+      camera.setViewOffset(
+        size.width,
+        size.height,
+        0,
+        0,
+        size.width,
+        frameState.size.height,
+      );
+      camera.updateProjectionMatrix();
+    }
     camera.position.z = cardCameraDistance(camera.fov, camera.aspect);
     const viewHeight =
       2 *
@@ -843,7 +877,7 @@ function IntroScene({
       viewHeight,
       packScale,
       baseY: -viewHeight * 0.04,
-      pxPerUnit: frameState.size.height / viewHeight,
+      pxPerUnit: size.height / viewHeight,
     };
     layout.current = view;
 
@@ -1013,6 +1047,7 @@ function IntroScene({
             )
         : 1,
       (frameState.gl.getDrawingBufferSize(drawingBuffer).y /
+        overscan /
         (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2))) *
         BURST_SCALE *
         packScale,
@@ -1056,7 +1091,7 @@ function IntroScene({
       const material = mesh.material as THREE.MeshBasicMaterial;
 
       const box = measureRef.current(card.id);
-      const target = box ? tileToWorld(camera, frameState.size, box) : null;
+      const target = box ? tileToWorld(camera, size, box) : null;
 
       if (fly.phase === "waiting") {
         const due =

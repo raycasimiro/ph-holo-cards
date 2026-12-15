@@ -233,8 +233,16 @@ function Flight({
   } | null>(null);
   const closed = useRef(false);
 
-  const solve = (state: RootState, box: TileRect) =>
-    tileToWorld(state.camera as THREE.PerspectiveCamera, state.size, box);
+  // Page rects are relative to the viewport; convert them to the canvas, which
+  // scrolls with the card view's content on mobile.
+  const solve = (state: RootState, box: TileRect) => {
+    const canvas = state.gl.domElement.getBoundingClientRect();
+    return tileToWorld(state.camera as THREE.PerspectiveCamera, state.size, {
+      ...box,
+      x: box.x - canvas.left,
+      y: box.y - canvas.top,
+    });
+  };
 
   useFrame((state, rawDelta) => {
     const delta = frameDelta(rawDelta);
@@ -347,27 +355,80 @@ function Ready({ onReady }: { onReady: () => void }) {
   return null;
 }
 
+// Keys that scroll the page when nothing focused handles them.
+const SCROLL_KEYS = new Set([
+  " ",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  "ArrowUp",
+  "ArrowDown",
+]);
+
 function useScrollLock(locked: boolean) {
   useEffect(() => {
     if (!locked) {
       return;
     }
 
-    const root = document.documentElement;
-    const body = document.body;
+    // Block scrolling with events instead of styling <html>/<body>. Changing
+    // their overflow or position stops the document being the scroller, which
+    // breaks the sticky .safari-toolbar-fixer strip and lets iOS Safari 26
+    // paint an opaque toolbar.
+    const canScroll = (target: EventTarget | null) => {
+      let element = target instanceof Element ? target : null;
 
-    const previousRootOverflow = root.style.overflow;
-    const previousBodyOverflow = body.style.overflow;
-    const previousOverscroll = root.style.overscrollBehavior;
+      while (element && element !== document.body) {
+        const { overflowY } = getComputedStyle(element);
 
-    root.style.overflow = "hidden";
-    body.style.overflow = "hidden";
-    root.style.overscrollBehavior = "none";
+        if (
+          (overflowY === "auto" || overflowY === "scroll") &&
+          element.scrollHeight > element.clientHeight
+        ) {
+          return true;
+        }
+
+        element = element.parentElement;
+      }
+
+      return false;
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (!canScroll(event.target)) {
+        event.preventDefault();
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      const onPage =
+        target === document.body ||
+        target === document.documentElement ||
+        target === null;
+
+      if (onPage && SCROLL_KEYS.has(event.key)) {
+        event.preventDefault();
+      }
+    };
+
+    // Touch drags outside a scrollable area would otherwise scroll the page
+    // behind the overlay on iOS.
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length === 1 && !canScroll(event.target)) {
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("keydown", onKeyDown);
 
     return () => {
-      root.style.overflow = previousRootOverflow;
-      body.style.overflow = previousBodyOverflow;
-      root.style.overscrollBehavior = previousOverscroll;
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, [locked]);
 }
@@ -397,11 +458,13 @@ export function CardGallery({
   const [warm, setWarm] = useState<CardEntry | null>(null);
   const [queued, setQueued] = useState<CardEntry | null>(null);
   const [intro, setIntro] = useState(() => !prefersReducedMotion());
+  const [overlayTop, setOverlayTop] = useState(0);
   const [landed, setLanded] = useState<ReadonlySet<string>>(() => new Set());
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -482,6 +545,7 @@ export function CardGallery({
     }
 
     setRect(measured);
+    setOverlayTop(window.scrollY);
     setActiveId(card.id);
     setReady(false);
     setOpen(true);
@@ -556,8 +620,21 @@ export function CardGallery({
 
     update();
     window.addEventListener("resize", update);
+    // On mobile the whole card view scrolls, carrying the card with it.
+    const content = contentRef.current;
+    content?.addEventListener("scroll", update, { passive: true });
 
-    return () => window.removeEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      content?.removeEventListener("scroll", update);
+    };
+  }, [activeId]);
+
+  // Start each card at the top when switching cards on mobile.
+  useLayoutEffect(() => {
+    if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
   }, [activeId]);
 
   useLayoutEffect(() => {
@@ -716,7 +793,7 @@ export function CardGallery({
       <div
         {...bindPinch()}
         aria-hidden={active ? undefined : true}
-        className={`fixed inset-0 touch-none overscroll-contain [--column-height:min(75svh,calc(50vw*3.5/2.5),44rem)] [--panel-width:clamp(14rem,22vw,20rem)] ${
+        className={`absolute inset-x-0 h-lvh touch-none overscroll-contain [--column-height:min(75svh,calc(50vw*3.5/2.5),44rem)] [--panel-width:clamp(14rem,22vw,20rem)] ${
           active
             ? open
               ? ""
@@ -732,17 +809,21 @@ export function CardGallery({
             finish();
           }
         }}
-        style={
-          dismissing
+        // Absolute at the scroll position where the card opened, not fixed:
+        // iOS Safari 26 clips fixed elements at the top of its floating
+        // toolbar. Scrolling is locked while the card is open.
+        style={{
+          top: active ? overlayTop : 0,
+          ...(dismissing
             ? {
                 opacity: 0,
                 transition: `opacity ${DISMISS_MS}ms ease-in`,
               }
-            : undefined
-        }
+            : undefined),
+        }}
       >
         <div
-          className="absolute inset-0 bg-black/85 [backdrop-filter:blur(4px)] pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
+          className="absolute inset-x-0 -top-40 -bottom-40 bg-black/85 [backdrop-filter:blur(4px)] pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
           data-visible={shown}
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
@@ -754,143 +835,158 @@ export function CardGallery({
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
 
-        <Canvas
-          flat
-          dpr={[1, 2]}
-          camera={{ fov: 40, position: [0, 0, 6] }}
-          frameloop={active ? "always" : "never"}
-          onPointerMissed={collapse}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            width: "100%",
-            height: "100lvh",
-            visibility: ready ? "visible" : "hidden",
-            ...slide,
-            ...(open ? {} : { pointerEvents: "none" }),
-            ...(pinching ? { zIndex: 30 } : {}),
-          }}
+        {/* On mobile this is the scroller: the canvas and the text scroll
+            together natively, so the 3D card never lags behind. */}
+        <div
+          ref={contentRef}
+          className="absolute inset-0 no-scrollbar max-md:overflow-y-auto max-md:overflow-x-hidden max-md:overscroll-contain max-md:[touch-action:pan-y]"
         >
-          {warm && (
-            <Suspense key={warm.id} fallback={null}>
-              <Warm card={warm} />
-            </Suspense>
-          )}
-          {active && rect && (
-            <Suspense fallback={null}>
-              <Flight
-                key={active.id}
-                rect={rect}
-                source={() => measure(active.id)}
-                toRef={slotRef}
-                smoothing={flightSmoothing}
-                open={open}
-                launched={ready}
-                hold={dismissing}
-                tilt={flightTilt}
-                onClosed={finish}
+          <Canvas
+            flat
+            dpr={[1, 2]}
+            camera={{ fov: 40, position: [0, 0, 6] }}
+            frameloop={active ? "always" : "never"}
+            onPointerMissed={collapse}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              height: "100lvh",
+              visibility: ready ? "visible" : "hidden",
+              ...slide,
+              ...(open ? {} : { pointerEvents: "none" }),
+              ...(pinching ? { zIndex: 30 } : {}),
+            }}
+          >
+            {warm && (
+              <Suspense key={warm.id} fallback={null}>
+                <Warm card={warm} />
+              </Suspense>
+            )}
+            {active && rect && (
+              <Suspense fallback={null}>
+                <Flight
+                  key={active.id}
+                  rect={rect}
+                  source={() => measure(active.id)}
+                  toRef={slotRef}
+                  smoothing={flightSmoothing}
+                  open={open}
+                  launched={ready}
+                  hold={dismissing}
+                  tilt={flightTilt}
+                  onClosed={finish}
+                >
+                  <Card
+                    open={(open || dismissing) && ready}
+                    settle={flightSmoothing}
+                    tiltTargetRef={glowRef}
+                    zoomSourceRef={zoomRef}
+                    panSourceRef={panRef}
+                    src={active.src}
+                    texture={active.texture}
+                    mask={active.mask}
+                    frame={active.frame}
+                    frameMask={active.frameMask}
+                    relief={active.relief ?? CARD_DEFAULTS.relief}
+                    overscan={active.overscan ?? CARD_DEFAULTS.overscan}
+                    holo={active.holo ?? CARD_DEFAULTS.holo}
+                    frameHolo={active.frameHolo ?? CARD_DEFAULTS.frameHolo}
+                    glareStrength={
+                      active.glareStrength ?? CARD_DEFAULTS.glareStrength
+                    }
+                    glareSpread={
+                      active.glareSpread ?? CARD_DEFAULTS.glareSpread
+                    }
+                    foilBandPeriod={
+                      active.foilBandPeriod ?? CARD_DEFAULTS.foilBandPeriod
+                    }
+                    foilBandContrast={
+                      active.foilBandContrast ?? CARD_DEFAULTS.foilBandContrast
+                    }
+                    maxTilt={active.maxTilt ?? CARD_DEFAULTS.maxTilt}
+                  />
+                  <Ready key={active.id} onReady={onReady} />
+                </Flight>
+              </Suspense>
+            )}
+          </Canvas>
+
+          {active && (
+            <>
+              <div
+                className="group absolute inset-x-0 top-0 h-dvh grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:h-auto max-md:min-h-[calc(100lvh+1px)] max-md:grid-cols-1 max-md:grid-rows-none max-md:content-start max-md:justify-stretch max-md:items-start max-md:gap-6 max-md:pt-10 max-md:px-5 max-md:pb-32"
+                data-visible={shown}
+                style={{
+                  transitionDuration: `${flightSmoothing * 1000}ms`,
+                  ...slide,
+                }}
               >
-                <Card
-                  open={(open || dismissing) && ready}
-                  settle={flightSmoothing}
-                  tiltTargetRef={glowRef}
-                  zoomSourceRef={zoomRef}
-                  panSourceRef={panRef}
-                  src={active.src}
-                  texture={active.texture}
-                  mask={active.mask}
-                  frame={active.frame}
-                  frameMask={active.frameMask}
-                  relief={active.relief ?? CARD_DEFAULTS.relief}
-                  overscan={active.overscan ?? CARD_DEFAULTS.overscan}
-                  holo={active.holo ?? CARD_DEFAULTS.holo}
-                  frameHolo={active.frameHolo ?? CARD_DEFAULTS.frameHolo}
-                  glareStrength={
-                    active.glareStrength ?? CARD_DEFAULTS.glareStrength
-                  }
-                  glareSpread={active.glareSpread ?? CARD_DEFAULTS.glareSpread}
-                  foilBandPeriod={
-                    active.foilBandPeriod ?? CARD_DEFAULTS.foilBandPeriod
-                  }
-                  foilBandContrast={
-                    active.foilBandContrast ?? CARD_DEFAULTS.foilBandContrast
-                  }
-                  maxTilt={active.maxTilt ?? CARD_DEFAULTS.maxTilt}
+                <div
+                  ref={slotRef}
+                  className="aspect-2.5/3.5 h-(--column-height) max-md:self-center max-md:h-auto max-md:w-[min(100%,calc(55svh*2.5/3.5))] max-md:justify-self-center"
+                  aria-hidden="true"
                 />
-                <Ready key={active.id} onReady={onReady} />
-              </Flight>
-            </Suspense>
+                <aside
+                  ref={panelRef}
+                  className="no-scrollbar text-white/92 font-[system-ui,-apple-system,'Segoe_UI',sans-serif] flex flex-col max-md:justify-start justify-between gap-[clamp(1rem,2.5vh,2rem)] h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0 max-md:overflow-visible max-md:[mask-image:none]"
+                >
+                  <div>
+                    <h2 className="m-0 mb-2 text-2xl leading-[1.55] text-white font-bold">
+                      {active.name ?? active.id}
+                    </h2>
+                    <p className="m-0 mb-8 text-[0.95rem] leading-[1.55] text-white/75">
+                      {active.info ?? LOREM_INFO}
+                    </p>
+                    <p className="m-0 text-xs leading-[1.55] text-white/50">
+                      Photo: {active.photoCredit ?? "Chris Hyde / Getty Images"}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-[clamp(2.2rem,2.5vh,1.75rem)]">
+                    {(() => {
+                      const stats =
+                        active.stats ?? (active.medals ? [] : LOREM_STATS);
+
+                      if (stats.length === 0) {
+                        return null;
+                      }
+
+                      return (
+                        <dl className="flex flex-row flex-wrap gap-y-8 gap-x-18 m-0">
+                          {stats.map((stat, index) => (
+                            <div
+                              key={`${stat.label}-${index}`}
+                              className="flex flex-col gap-[0.1rem]"
+                            >
+                              <dt className="flex items-baseline gap-[0.15em] text-4xl font-medium leading-none tracking-[-0.02em]">
+                                {stat.value}
+                                {stat.suffix && (
+                                  <span className="text-xl font-normal tracking-normal text-white/80">
+                                    {stat.suffix}
+                                  </span>
+                                )}
+                              </dt>
+                              <dd className="mt-1 text-sm text-white/60 whitespace-pre-line">
+                                {stat.label}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      );
+                    })()}
+                    {active.medals && (
+                      <MedalHighlights medals={active.medals} />
+                    )}
+                  </div>
+                </aside>
+              </div>
+            </>
           )}
-        </Canvas>
+        </div>
 
         {active && (
           <>
-            <div
-              className="group absolute inset-0 grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)] max-md:justify-stretch max-md:items-stretch max-md:gap-6 max-md:py-10 max-md:px-5"
-              data-visible={shown}
-              style={{
-                transitionDuration: `${flightSmoothing * 1000}ms`,
-                ...slide,
-              }}
-            >
-              <div
-                ref={slotRef}
-                className="aspect-2.5/3.5 h-(--column-height) max-md:self-center max-md:h-auto max-md:w-[min(100%,calc(55svh*2.5/3.5))] max-md:justify-self-center"
-                aria-hidden="true"
-              />
-              <aside
-                ref={panelRef}
-                className="no-scrollbar text-white/92 font-[system-ui,-apple-system,'Segoe_UI',sans-serif] flex flex-col max-md:justify-start justify-between gap-[clamp(1rem,2.5vh,2rem)] h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0"
-              >
-                <div>
-                  <h2 className="m-0 mb-2 text-2xl leading-[1.55] text-white font-bold">
-                    {active.name ?? active.id}
-                  </h2>
-                  <p className="m-0 mb-8 text-[0.95rem] leading-[1.55] text-white/75">
-                    {active.info ?? LOREM_INFO}
-                  </p>
-                  <p className="m-0 text-xs leading-[1.55] text-white/50">
-                    Photo: {active.photoCredit ?? "Chris Hyde / Getty Images"}
-                  </p>
-                </div>
-                <div className="flex flex-col gap-[clamp(2.2rem,2.5vh,1.75rem)]">
-                  {(() => {
-                    const stats =
-                      active.stats ?? (active.medals ? [] : LOREM_STATS);
-
-                    if (stats.length === 0) {
-                      return null;
-                    }
-
-                    return (
-                      <dl className="flex flex-row flex-wrap gap-y-8 gap-x-18 m-0">
-                        {stats.map((stat, index) => (
-                          <div
-                            key={`${stat.label}-${index}`}
-                            className="flex flex-col gap-[0.1rem]"
-                          >
-                            <dt className="flex items-baseline gap-[0.15em] text-4xl font-medium leading-none tracking-[-0.02em]">
-                              {stat.value}
-                              {stat.suffix && (
-                                <span className="text-xl font-normal tracking-normal text-white/80">
-                                  {stat.suffix}
-                                </span>
-                              )}
-                            </dt>
-                            <dd className="mt-1 text-sm text-white/60 whitespace-pre-line">
-                              {stat.label}
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    );
-                  })()}
-                  {active.medals && <MedalHighlights medals={active.medals} />}
-                </div>
-              </aside>
-            </div>
-
             <button
               type="button"
               aria-label="Close"
