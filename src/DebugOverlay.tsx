@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
 
-// Temporary on-device diagnostics for the iOS Safari toolbar bugs.
-// Shown only when the URL contains ?debug. Remove once the bugs are fixed.
-
 export const debugEnabled = () =>
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).has("debug");
@@ -36,7 +33,6 @@ const stackAt = (x: number, y: number) =>
     .slice(0, 3)
     .map(describe);
 
-// Nearest ancestor that clips its content, for an element near the bottom.
 const clipperOf = (element: Element | null) => {
   let current = element?.parentElement ?? null;
 

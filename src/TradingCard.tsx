@@ -236,16 +236,24 @@ function PhotoLayer({
       );
       material.uniforms.uHover.value = cardPointer.hover;
 
-      easing.damp(liveHolo, "current", open ? holo : 0, settle * 0.8, delta);
+      if (
+        easing.damp(liveHolo, "current", open ? holo : 0, settle * 0.8, delta)
+      ) {
+        state.invalidate();
+      }
       material.uniforms.uIntensity.value = liveHolo.current;
 
-      easing.damp(
-        liveGlare,
-        "current",
-        open ? glareStrength : 0,
-        settle * 0.8,
-        delta,
-      );
+      if (
+        easing.damp(
+          liveGlare,
+          "current",
+          open ? glareStrength : 0,
+          settle * 0.8,
+          delta,
+        )
+      ) {
+        state.invalidate();
+      }
       material.uniforms.uGlareStrength.value = liveGlare.current;
       material.uniforms.uGlareSpread.value = glareSpread;
       material.uniforms.uFoilBandPeriod.value = foilBandPeriod;
@@ -256,7 +264,11 @@ function PhotoLayer({
 
     const distance = camera.position.z;
 
-    easing.damp(liveRelief, "current", open ? relief : 0, settle * 0.8, delta);
+    if (
+      easing.damp(liveRelief, "current", open ? relief : 0, settle * 0.8, delta)
+    ) {
+      state.invalidate();
+    }
 
     const liveDepth = Math.max(liveRelief.current, 1e-4);
 
@@ -356,7 +368,7 @@ function CardFrame({
     };
   }, [frameMap, maskMap]);
 
-  useFrame((_state, rawDelta) => {
+  useFrame((state, rawDelta) => {
     const delta = frameDelta(rawDelta);
     const material = materialRef.current;
 
@@ -369,16 +381,24 @@ function CardFrame({
     );
     material.uniforms.uHover.value = cardPointer.hover;
 
-    easing.damp(liveHolo, "current", open ? holo : 0, settle * 0.8, delta);
+    if (
+      easing.damp(liveHolo, "current", open ? holo : 0, settle * 0.8, delta)
+    ) {
+      state.invalidate();
+    }
     material.uniforms.uIntensity.value = liveHolo.current;
 
-    easing.damp(
-      liveGlare,
-      "current",
-      open ? glareStrength : 0,
-      settle * 0.8,
-      delta,
-    );
+    if (
+      easing.damp(
+        liveGlare,
+        "current",
+        open ? glareStrength : 0,
+        settle * 0.8,
+        delta,
+      )
+    ) {
+      state.invalidate();
+    }
     material.uniforms.uGlareStrength.value = liveGlare.current;
     material.uniforms.uGlareSpread.value = glareSpread;
     material.uniforms.uFoilBandPeriod.value = foilBandPeriod;
@@ -458,10 +478,21 @@ export function Card({
     const tiltX = engaged ? local.current.y * tiltLimit : 0;
     const tiltY = engaged ? -local.current.x * tiltLimit : 0;
 
-    easing.dampE(group.current.rotation, [tiltX, tiltY, 0], 0.25, delta);
+    let moving = easing.dampE(
+      group.current.rotation,
+      [tiltX, tiltY, 0],
+      0.25,
+      delta,
+    );
 
     const zoom = zoomSourceRef?.current ?? 1;
-    easing.damp3(group.current.scale, engaged ? 1.04 * zoom : zoom, 0.3, delta);
+    moving =
+      easing.damp3(
+        group.current.scale,
+        engaged ? 1.04 * zoom : zoom,
+        0.3,
+        delta,
+      ) || moving;
 
     const pan = panSourceRef?.current ?? { x: 0, y: 0 };
     const halfHeight =
@@ -470,12 +501,13 @@ export function Card({
     const worldPanX = (pan.x / state.size.width) * halfWidth * 2;
     const worldPanY = -(pan.y / state.size.height) * halfHeight * 2;
 
-    easing.damp3(
-      group.current.position,
-      [worldPanX, worldPanY, 0],
-      0.15,
-      delta,
-    );
+    moving =
+      easing.damp3(
+        group.current.position,
+        [worldPanX, worldPanY, 0],
+        0.15,
+        delta,
+      ) || moving;
 
     if (tiltTargetRef?.current && tiltLimit > 0) {
       const style = tiltTargetRef.current.style;
@@ -489,13 +521,20 @@ export function Card({
       );
     }
 
-    easing.damp2(
-      cardPointer.current.pointer,
-      engaged ? [local.current.x, local.current.y] : [0, 0],
-      0.2,
-      delta,
-    );
-    easing.damp(cardPointer.current, "hover", engaged ? 1 : 0, 0.3, delta);
+    moving =
+      easing.damp2(
+        cardPointer.current.pointer,
+        engaged ? [local.current.x, local.current.y] : [0, 0],
+        0.2,
+        delta,
+      ) || moving;
+    moving =
+      easing.damp(cardPointer.current, "hover", engaged ? 1 : 0, 0.3, delta) ||
+      moving;
+
+    if (moving) {
+      state.invalidate();
+    }
 
     if (cardRef.current) {
       cardRef.current.updateWorldMatrix(true, false);
@@ -506,12 +545,15 @@ export function Card({
     }
   });
 
+  const invalidate = useThree((state) => state.invalidate);
+
   const onPointerMove = (event: ThreeEvent<PointerEvent>) => {
     if (!event.uv) {
       return;
     }
 
     local.current.set(event.uv.x * 2 - 1, event.uv.y * 2 - 1);
+    invalidate();
   };
 
   return (
@@ -521,9 +563,11 @@ export function Card({
         geometry={geometry}
         onPointerOver={() => {
           hovered.current = true;
+          invalidate();
         }}
         onPointerOut={() => {
           hovered.current = false;
+          invalidate();
         }}
         onPointerMove={onPointerMove}
       >

@@ -12,6 +12,8 @@ import * as THREE from "three";
 import type { CardEntry } from "./CardGallery";
 import type { TileRect } from "./cardMetrics";
 import {
+  CANVAS_DPR,
+  USE_CARD_PREVIEW,
   CARD_HEIGHT,
   CARD_WIDTH,
   cardCameraDistance,
@@ -89,14 +91,30 @@ const BURST_FADE_START = 0.6;
 const BURST_FADE_END = 1.3;
 
 const PACK_SHARE_OF_VIEW_HEIGHT = 0.5;
-// The canvas runs this far past the bottom of 100lvh so it also covers the
-// strip under iOS Safari 26's floating toolbar, which 100lvh stops short of.
-// The camera keeps framing the 100lvh area, so the layout doesn't move.
+
 const OVERSCAN_PX = 160;
 const PACK_MAX_SHARE_OF_VIEW_WIDTH = 0.72;
+// Phones (narrower than the md breakpoint) show the pack bigger. The logo
+// link under the pack follows these shares in its max-md: top (see below).
+const PHONE_MAX_WIDTH_PX = 768;
+const PHONE_PACK_SHARE_OF_VIEW_HEIGHT = 0.58;
+const PHONE_PACK_MAX_SHARE_OF_VIEW_WIDTH = 0.86;
+
+function packShares(viewportWidthPx: number) {
+  return viewportWidthPx < PHONE_MAX_WIDTH_PX
+    ? {
+        height: PHONE_PACK_SHARE_OF_VIEW_HEIGHT,
+        width: PHONE_PACK_MAX_SHARE_OF_VIEW_WIDTH,
+      }
+    : {
+        height: PACK_SHARE_OF_VIEW_HEIGHT,
+        width: PACK_MAX_SHARE_OF_VIEW_WIDTH,
+      };
+}
 const CARD_WIDTH_IN_PACK_WIDTHS = 0.85;
-const STIFFNESS = 70;
-const DAMPING = 2 * 0.78 * Math.sqrt(STIFFNESS);
+
+const STIFFNESS = 80;
+const DAMPING = 2 * 0.8 * Math.sqrt(STIFFNESS);
 const MAX_TILT = THREE.MathUtils.degToRad(35);
 const TILT_SPEED = 3;
 
@@ -131,8 +149,9 @@ useTexture.preload(PACK_FOIL_URL);
 
 function cardImageUrls(card: CardEntry) {
   return [
-    card.preview ?? card.texture,
-    card.frame,
+    ...(USE_CARD_PREVIEW && card.preview
+      ? [card.preview]
+      : [card.texture, card.frame]),
     card.mask,
     card.frameMask,
   ].filter((src): src is string => Boolean(src));
@@ -169,42 +188,153 @@ function useEasedPercent(target: number) {
   return shown;
 }
 
+// About -54 dB: low enough to keep the quiet slide-in at the start of the
+// flyout sound, which -40 dB treated as silence and skipped (0.2 s early).
+const SILENCE_THRESHOLD = 0.002;
+const ATTACK_LEAD = 0.005;
+
+interface Sound {
+  play: () => void;
+  pause: () => void;
+}
+
 type Sounds = ReturnType<typeof createSounds>;
 
-function createSounds() {
-  const load = (url: string) => {
-    const audio = new Audio(url);
-    audio.preload = "auto";
-    return audio;
-  };
-  return {
-    crinkle: load(CRINKLE_URL),
-    rip: load(RIP_URL),
-    ripEnd: load(RIP_END_URL),
-    burst: load(BURST_URL),
-    flyout: load(FLYOUT_URL),
-  };
-}
+let audioContext: AudioContext | null = null;
+let soundMuted = false;
 
-function unlockSounds(sounds: Sounds) {
-  for (const audio of Object.values(sounds)) {
-    audio.muted = true;
-    audio.play().then(
-      () => {
-        audio.pause();
-        audio.currentTime = 0;
-        audio.muted = false;
-      },
-      () => {
-        audio.muted = false;
-      },
-    );
+function getAudioContext() {
+  if (!audioContext) {
+    const Context =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    audioContext = Context ? new Context() : null;
   }
+  return audioContext;
 }
 
-function muteSounds(sounds: Sounds) {
-  for (const audio of Object.values(sounds)) {
-    audio.muted = true;
+function soundStart(buffer: AudioBuffer) {
+  let first = buffer.length;
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let i = 0; i < first; i += 1) {
+      if (Math.abs(data[i]) > SILENCE_THRESHOLD) {
+        first = i;
+        break;
+      }
+    }
+  }
+  if (first === buffer.length) {
+    return 0;
+  }
+  return Math.max(0, first / buffer.sampleRate - ATTACK_LEAD);
+}
+
+function createSound(url: string): Sound {
+  const context = getAudioContext();
+  let buffer: AudioBuffer | null = null;
+  let offset = 0;
+  let source: AudioBufferSourceNode | null = null;
+
+  if (context) {
+    fetch(url)
+      .then((response) => response.arrayBuffer())
+      .then(
+        (data) =>
+          new Promise<AudioBuffer>((resolve, reject) =>
+            context.decodeAudioData(data, resolve, reject),
+          ),
+      )
+      .then((decoded) => {
+        buffer = decoded;
+        offset = soundStart(decoded);
+      })
+      .catch(() => {});
+  }
+
+  const pause = () => {
+    if (source) {
+      try {
+        source.stop();
+      } catch {}
+      source = null;
+    }
+  };
+
+  const play = () => {
+    if (!context || !buffer || soundMuted) {
+      return;
+    }
+    if (context.state !== "running") {
+      context.resume().catch(() => {});
+    }
+    pause();
+    const next = context.createBufferSource();
+    next.buffer = buffer;
+    next.connect(context.destination);
+    next.onended = () => {
+      if (source === next) {
+        source = null;
+      }
+    };
+    next.start(0, offset);
+    source = next;
+  };
+
+  return { play, pause };
+}
+
+function createSounds() {
+  return {
+    crinkle: createSound(CRINKLE_URL),
+    rip: createSound(RIP_URL),
+    ripEnd: createSound(RIP_END_URL),
+    burst: createSound(BURST_URL),
+    flyout: createSound(FLYOUT_URL),
+  };
+}
+
+function unlockSounds() {
+  soundMuted = false;
+  const context = getAudioContext();
+  if (!context) {
+    return;
+  }
+  context.resume().catch(() => {});
+  const silence = context.createBufferSource();
+  silence.buffer = context.createBuffer(1, 1, context.sampleRate);
+  silence.connect(context.destination);
+  silence.start(0);
+}
+
+function muteSounds() {
+  soundMuted = true;
+}
+
+if (typeof window !== "undefined") {
+  const stopListening = () => {
+    for (const type of ["pointerdown", "keydown", "touchend"]) {
+      window.removeEventListener(type, unlockOnce, true);
+    }
+  };
+  const unlockOnce = () => {
+    const context = getAudioContext();
+    if (!context || context.state === "running") {
+      stopListening();
+      return;
+    }
+    context.resume().then(
+      () => {
+        if (context.state === "running") {
+          stopListening();
+        }
+      },
+      () => {},
+    );
+  };
+  for (const type of ["pointerdown", "keydown", "touchend"]) {
+    window.addEventListener(type, unlockOnce, true);
   }
 }
 
@@ -250,9 +380,9 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
 
   const chooseSound = (on: boolean) => {
     if (on) {
-      unlockSounds(sounds);
+      unlockSounds();
     } else {
-      muteSounds(sounds);
+      muteSounds();
     }
     setAskSound(false);
   };
@@ -299,16 +429,13 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
   }, [onDone, revealed, promptingSound]);
 
   return (
-    // Absolute at the current scroll position, not fixed: iOS Safari 26 clips
-    // fixed elements at the top of its floating toolbar, which cut off the
-    // flying cards there. Scrolling is locked while the intro runs.
     <div
       className="absolute inset-x-0 h-lvh z-50 touch-none select-none overscroll-contain"
       style={{ top: pageTop }}
     >
       <Canvas
         flat
-        dpr={[1, 2]}
+        dpr={CANVAS_DPR}
         camera={{ fov: 40, position: [0, 0, 6] }}
         style={{
           position: "absolute",
@@ -367,11 +494,11 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
       </div>
       {revealed && (
         <div
-          className="pointer-events-none absolute inset-x-0 z-1 flex justify-center transition-opacity duration-300 ease-out"
-          style={{
-            top: "calc(54lvh + min(25lvh, 51.5vw) + 3rem)",
-            opacity: opened ? 0 : 1,
-          }}
+          // Below the pack: its centre (54lvh) plus half its height, which
+          // is min(height share / 2 of the view, width share * 0.73 / 0.51 / 2
+          // of the width): 0.5 and 0.72 here, 0.58 and 0.86 on phones.
+          className="pointer-events-none absolute inset-x-0 z-1 flex justify-center top-[calc(54lvh+min(25lvh,51.5vw)+3rem)] max-md:top-[calc(54lvh+min(29lvh,61.5vw)+2.5rem)] transition-opacity duration-300 ease-out"
+          style={{ opacity: opened ? 0 : 1 }}
         >
           <a
             href="https://www.raycasimiro.com/?utm_source=team-pinas-holo-cards&utm_medium=intro"
@@ -484,6 +611,8 @@ function IntroScene({
   const gl = useThree((state) => state.gl);
   const ready = useRef(false);
   const warmupFrames = useRef(-1);
+  const clippedCard = useRef<THREE.MeshBasicMaterial | null>(null);
+  useEffect(() => () => clippedCard.current?.dispose(), []);
   const onReadyRef = useRef(onReady);
   const onProcessedRef = useRef(onProcessed);
   const onOpenedRef = useRef(onOpened);
@@ -610,14 +739,37 @@ function IntroScene({
 
     const front = makePackMaterial(foilImage, art, shine);
     front.name = PACK_ART_MATERIAL;
+    const foil = makePackMaterial(foilImage, null);
+    const strip = makePackMaterial(foilImage, null);
+
+    // Transparent twins, drawn once while loading. Fading the pack and strip
+    // makes their materials transparent, which needs another shader program;
+    // compiling it then cost 50-70 ms frames on iPhone. The twins keep that
+    // program compiled, so the switch reuses it.
+    const twin = (material: THREE.MeshPhysicalMaterial) => {
+      const copy = makePackMaterial(
+        foilImage,
+        material === front ? art : null,
+        material === front ? shine : undefined,
+      );
+      copy.name = material.name;
+      copy.transparent = true;
+      return copy;
+    };
+    const transparentTwins = new Map<THREE.Material, THREE.Material>([
+      [front, twin(front)],
+      [foil, twin(foil)],
+      [strip, twin(strip)],
+    ]);
 
     return {
       art,
       shine,
       foilImage,
       front,
-      foil: makePackMaterial(foilImage, null),
-      strip: makePackMaterial(foilImage, null),
+      foil,
+      strip,
+      transparentTwins,
     };
   }, [packArt, packShineMask, packFoilImage, gl]);
 
@@ -669,6 +821,9 @@ function IntroScene({
       materials.front.dispose();
       materials.foil.dispose();
       materials.strip.dispose();
+      for (const twin of materials.transparentTwins.values()) {
+        twin.dispose();
+      }
     };
   }, [scene, materials]);
 
@@ -680,10 +835,10 @@ function IntroScene({
     let cancelled = false;
     const made: THREE.Texture[] = [];
 
+    const shares = packShares(window.innerWidth);
     const packWidthPx = Math.min(
-      window.innerWidth * PACK_MAX_SHARE_OF_VIEW_WIDTH,
-      ((window.innerHeight * PACK_SHARE_OF_VIEW_HEIGHT) / PACK_HEIGHT) *
-        PACK_WIDTH,
+      window.innerWidth * shares.width,
+      ((window.innerHeight * shares.height) / PACK_HEIGHT) * PACK_WIDTH,
     );
     const packSizedCardPx = packWidthPx * CARD_WIDTH_IN_PACK_WIDTHS;
 
@@ -840,12 +995,12 @@ function IntroScene({
     const now = clock.current;
 
     const camera = frameState.camera as THREE.PerspectiveCamera;
-    // Frame the 100lvh area and let the overscan extend the picture below it.
     const size = {
       width: frameState.size.width,
       height: Math.max(frameState.size.height - OVERSCAN_PX, 1),
     };
     const overscan = frameState.size.height / size.height;
+    const canvasRect = frameState.gl.domElement.getBoundingClientRect();
     const aspect = size.width / size.height;
     if (
       camera.aspect !== aspect ||
@@ -869,9 +1024,10 @@ function IntroScene({
       camera.position.z *
       Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const viewWidth = viewHeight * camera.aspect;
+    const shares = packShares(size.width);
     const packScale = Math.min(
-      (viewHeight * PACK_SHARE_OF_VIEW_HEIGHT) / PACK_HEIGHT,
-      (viewWidth * PACK_MAX_SHARE_OF_VIEW_WIDTH) / PACK_WIDTH,
+      (viewHeight * shares.height) / PACK_HEIGHT,
+      (viewWidth * shares.width) / PACK_WIDTH,
     );
     const view: Layout = {
       viewHeight,
@@ -1091,7 +1247,13 @@ function IntroScene({
       const material = mesh.material as THREE.MeshBasicMaterial;
 
       const box = measureRef.current(card.id);
-      const target = box ? tileToWorld(camera, size, box) : null;
+      const target = box
+        ? tileToWorld(camera, size, {
+            ...box,
+            x: box.x - canvasRect.left,
+            y: box.y - canvasRect.top,
+          })
+        : null;
 
       if (fly.phase === "waiting") {
         const due =
@@ -1212,16 +1374,38 @@ function IntroScene({
     });
 
     if (warmupFrames.current > 0) {
-      const clipped = warmupFrames.current === 2;
-      for (const mesh of meshes.current) {
+      // First warmup frame: draw every shader variant the flyout will switch
+      // to, so none compiles mid-animation. Each variant is drawn with a
+      // material that keeps it (a clipped card clone, the pack's transparent
+      // twins); switching one material back and forth would let three.js
+      // drop the program again once nothing used it.
+      const variants = warmupFrames.current === WARMUP_FRAMES;
+      meshes.current.forEach((mesh, index) => {
         if (!mesh) {
-          continue;
+          return;
         }
-        const material = mesh.material as THREE.MeshBasicMaterial;
         mesh.visible = true;
-        material.clippingPlanes = clipped ? [mouthClip] : null;
-        material.needsUpdate = true;
-      }
+        const own = (mesh.userData.ownMaterial ??
+          mesh.material) as THREE.MeshBasicMaterial;
+        mesh.userData.ownMaterial = own;
+        if (variants && index === 0) {
+          clippedCard.current ??= own.clone();
+          clippedCard.current.clippingPlanes = [mouthClip];
+          mesh.material = clippedCard.current;
+        } else {
+          mesh.material = own;
+        }
+      });
+      pack.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) {
+          return;
+        }
+        const own = (object.userData.ownMaterial ??
+          object.material) as THREE.Material;
+        object.userData.ownMaterial = own;
+        const twin = materials.transparentTwins.get(own);
+        object.material = variants && twin ? twin : own;
+      });
       warmupFrames.current -= 1;
       onProcessedRef.current(
         cards.length + WARMUP_FRAMES - warmupFrames.current,
@@ -1426,9 +1610,8 @@ function restPoseOf(object: THREE.Object3D): RestPose {
   return object.userData.restPose as RestPose;
 }
 
-function playSound(audio: HTMLAudioElement) {
-  audio.currentTime = 0;
-  audio.play().catch(() => {});
+function playSound(sound: Sound) {
+  sound.play();
 }
 
 function setOpacity(material: THREE.Material, opacity: number) {
@@ -1475,12 +1658,15 @@ function loadImage(src: string) {
 }
 
 async function makeCardTexture(card: CardEntry, widthPx: number) {
-  const [photo, frame] = await Promise.all([
-    loadImage(card.preview ?? card.texture),
-    loadImage(card.frame),
-  ]);
-
   const width = Math.round(THREE.MathUtils.clamp(widthPx, 256, 1000));
+  // Same images as the tiles, so the flyout card matches the tile it lands on.
+  const preview = USE_CARD_PREVIEW && card.preview;
+  const [photo, frame] = await Promise.all(
+    preview
+      ? [loadImage(preview)]
+      : [loadImage(card.texture), loadImage(card.frame)],
+  );
+
   const height = Math.round((width * CARD_HEIGHT) / CARD_WIDTH);
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -1496,6 +1682,14 @@ async function makeCardTexture(card: CardEntry, widthPx: number) {
   context.clip();
   context.fillStyle = "#22292b";
   context.fillRect(0, 0, width, height);
+
+  if (!frame) {
+    // The preview already has the photo, frame and rounded corners.
+    context.drawImage(photo, 0, 0, width, height);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
 
   const cover = Math.max(
     width / photo.naturalWidth,

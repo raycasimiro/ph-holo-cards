@@ -24,13 +24,13 @@ import {
   cardCameraDistance,
   frameDelta,
   tileToWorld,
+  CANVAS_DPR,
+  USE_CARD_PREVIEW,
 } from "./cardMetrics";
 import { cardModelLoader } from "./cardModelLoader";
 import { prepareFrameTextures, preparePhotoTextures } from "./cardTextures";
 import { PackIntro } from "./PackIntro";
 import { Card } from "./TradingCard";
-
-const TILE_IMAGE_COUNT = 2;
 
 function markTileImageDone(event: SyntheticEvent<HTMLImageElement>) {
   const tile = event.currentTarget.parentElement;
@@ -39,11 +39,21 @@ function markTileImageDone(event: SyntheticEvent<HTMLImageElement>) {
     return;
   }
 
-  const done = Number(tile.dataset.imagesDone ?? 0) + 1;
-  tile.dataset.imagesDone = String(done);
+  // Decode now, while the tile may still be hidden, so showing it later
+  // (e.g. when an intro card lands on it) doesn't decode on that frame.
+  const image = event.currentTarget;
+  const count = () => {
+    const done = Number(tile.dataset.imagesDone ?? 0) + 1;
+    tile.dataset.imagesDone = String(done);
 
-  if (done >= TILE_IMAGE_COUNT) {
-    tile.dataset.loaded = "true";
+    if (done >= Number(tile.dataset.imageCount ?? 1)) {
+      tile.dataset.loaded = "true";
+    }
+  };
+  if (event.type === "load" && image.decode) {
+    image.decode().then(count, count);
+  } else {
+    count();
   }
 }
 
@@ -85,6 +95,7 @@ export interface CardMedal {
 export interface CardEntry {
   id: string;
   name?: string;
+  /** 600x840 photo + frame in one image, for the tiles on touch devices. */
   preview?: string;
   src: string;
   texture: string;
@@ -103,6 +114,7 @@ export interface CardEntry {
   stats?: CardStat[];
   medals?: CardMedal[];
   info?: string;
+  headline?: string;
   photoCredit?: string;
 }
 
@@ -115,34 +127,76 @@ const LOREM_STATS: CardStat[] = [
 const LOREM_INFO =
   "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.";
 
-function Medal({ medal }: { medal: CardMedal }) {
-  return (
-    <div
-      className="py-[0.4rem] first:pt-0 data-[type=gold]:[--dot-color:#f5c518] data-[type=silver]:[--dot-color:#c8ced5] data-[type=bronze]:[--dot-color:#c17d3f]"
-      data-type={medal.type.toLowerCase()}
-    >
-      <div className="flex items-center gap-3">
-        <span
-          className="w-[0.7rem] h-[0.7rem] rounded-full bg-[radial-gradient(circle_at_32%_30%,color-mix(in_oklab,var(--dot-color,#c8ced5),white_55%)_0%,var(--dot-color,#c8ced5)_65%,color-mix(in_oklab,var(--dot-color,#c8ced5),black_35%)_100%)] shadow-[0_0_10px_color-mix(in_oklab,var(--dot-color,#c8ced5),transparent_55%)]"
-          aria-hidden="true"
-        />
-        <span className="flex items-baseline gap-[0.25em] text-sm font-semibold text-white/95 whitespace-nowrap">
-          {medal.count} {medal.type}
-        </span>
-      </div>
-      <div className="pl-[1.45rem] text-white/60 text-xs mt-1">
-        {medal.event}
-      </div>
-    </div>
-  );
+const STAT_CORNERS = {
+  md: {
+    tl: "md:rounded-tl-sm",
+    tr: "md:rounded-tr-sm",
+    bl: "md:rounded-bl-sm",
+    br: "md:rounded-br-sm",
+  },
+  phone: {
+    tl: "max-md:rounded-tl-sm",
+    tr: "max-md:rounded-tr-sm",
+    bl: "max-md:rounded-bl-sm",
+    br: "max-md:rounded-br-sm",
+  },
+};
+
+// The close button's three strokes, each a unit line placed by a transform so
+// the X can animate into the arrow: centre, angle, then length.
+const CLOSE_X = [
+  "translate(22px, 22px) rotate(45deg) scaleX(14.14)",
+  "translate(22px, 22px) rotate(-45deg) scaleX(14.14)",
+  "translate(22px, 22px) rotate(0deg) scaleX(0)",
+];
+const BACK_ARROW = [
+  "translate(18px, 25px) rotate(45deg) scaleX(8.49)",
+  "translate(18px, 19px) rotate(-45deg) scaleX(8.49)",
+  "translate(22px, 22px) rotate(0deg) scaleX(14)",
+];
+
+/** Stagger index for the panel's fade-up on open (see .panel-rise). */
+function rise(index: number) {
+  return { "--rise-index": index } as CSSProperties;
 }
+
+function statCorners(
+  index: number,
+  count: number,
+  columns: number,
+  names: (typeof STAT_CORNERS)["md"],
+) {
+  const row = Math.floor(index / columns);
+  const column = index % columns;
+  const endOfRow = column === columns - 1 || index === count - 1;
+  const nothingBelow = index + columns >= count;
+
+  return [
+    row === 0 && column === 0 && names.tl,
+    row === 0 && endOfRow && names.tr,
+    nothingBelow && column === 0 && names.bl,
+    nothingBelow && endOfRow && names.br,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const MEDAL_COLORS: Record<CardMedal["type"], string> = {
+  Gold: "#f5c518",
+  Silver: "#c8ced5",
+  Bronze: "#c17d3f",
+};
 
 function medalYear(medal: CardMedal) {
   const match = medal.event.match(/\b(\d{4})\b(?!.*\b\d{4}\b)/);
   return match ? Number(match[1]) : 0;
 }
 
-function MedalHighlights({ medals }: { medals: CardMedal[] }) {
+function medalEvent(medal: CardMedal) {
+  return medal.event.replace(/\s*\b\d{4}\b\s*$/, "") || medal.event;
+}
+
+function MedalTable({ medals }: { medals: CardMedal[] }) {
   if (medals.length === 0) {
     return null;
   }
@@ -150,16 +204,63 @@ function MedalHighlights({ medals }: { medals: CardMedal[] }) {
   const sorted = [...medals].sort((a, b) => medalYear(b) - medalYear(a));
 
   return (
-    <div>
-      <h3 className="mt-0 mb-[1.2rem] text-xs font-bold tracking-[0.12em] uppercase text-white/90">
-        Medal Highlights
+    <section className="flex flex-col gap-3" aria-labelledby="medal-highlights">
+      <h3
+        id="medal-highlights"
+        className="m-0 text-xs font-semibold uppercase tracking-[0.12em] text-[#f3f0ea]"
+      >
+        Highlights
       </h3>
-      <div className="flex flex-col">
-        {sorted.map((medal, index) => (
-          <Medal key={`${medal.event}-${index}`} medal={medal} />
-        ))}
-      </div>
-    </div>
+      <table className="w-full border-collapse table-fixed text-[13px] tabular-nums">
+        <colgroup>
+          <col className="w-28" />
+          <col />
+          <col className="w-15" />
+        </colgroup>
+        <thead>
+          <tr className="border-b border-[#3a3545] text-left text-[11px] font-normal uppercase tracking-[0.08em] text-[#a9a3b6]">
+            <th scope="col" className="px-3 pb-2 font-normal">
+              Medal
+            </th>
+            <th scope="col" className="px-3 pb-2 font-normal">
+              Event
+            </th>
+            <th scope="col" className="px-3 pb-2 text-right font-normal">
+              Year
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((medal, index) => {
+            const year = medalYear(medal);
+
+            return (
+              <tr
+                key={`${medal.event}-${medal.type}-${index}`}
+                className="odd:bg-white/[0.045]"
+              >
+                <td className="px-3 py-3 align-middle font-medium text-[#f3f0ea]">
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    <span
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ background: MEDAL_COLORS[medal.type] }}
+                      aria-hidden="true"
+                    />
+                    {medal.count} {medal.type}
+                  </span>
+                </td>
+                <td className="px-3 py-3 align-middle text-[15px] leading-snug text-[#f3f0ea]">
+                  {medalEvent(medal)}
+                </td>
+                <td className="px-3 py-3 text-right align-middle text-[#a9a3b6]">
+                  {year || ""}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
@@ -233,8 +334,6 @@ function Flight({
   } | null>(null);
   const closed = useRef(false);
 
-  // Page rects are relative to the viewport; convert them to the canvas, which
-  // scrolls with the card view's content on mobile.
   const solve = (state: RootState, box: TileRect) => {
     const canvas = state.gl.domElement.getBoundingClientRect();
     return tileToWorld(state.camera as THREE.PerspectiveCamera, state.size, {
@@ -323,6 +422,10 @@ function Flight({
       delta,
     );
 
+    if (movingPosition || movingScale || movingRotation) {
+      state.invalidate();
+    }
+
     if (
       !open &&
       !hold &&
@@ -344,10 +447,12 @@ const WARMUP_FRAMES = 3;
 function Ready({ onReady }: { onReady: () => void }) {
   const frames = useRef(0);
 
-  useFrame(() => {
+  useFrame((state) => {
     frames.current += 1;
 
-    if (frames.current === WARMUP_FRAMES) {
+    if (frames.current < WARMUP_FRAMES) {
+      state.invalidate();
+    } else if (frames.current === WARMUP_FRAMES) {
       onReady();
     }
   });
@@ -355,7 +460,23 @@ function Ready({ onReady }: { onReady: () => void }) {
   return null;
 }
 
-// Keys that scroll the page when nothing focused handles them.
+function InvalidateBridge({
+  bridge,
+}: {
+  bridge: { current: (() => void) | null };
+}) {
+  const invalidate = useThree((state) => state.invalidate);
+
+  useEffect(() => {
+    bridge.current = () => invalidate();
+    return () => {
+      bridge.current = null;
+    };
+  }, [bridge, invalidate]);
+
+  return null;
+}
+
 const SCROLL_KEYS = new Set([
   " ",
   "PageUp",
@@ -372,10 +493,6 @@ function useScrollLock(locked: boolean) {
       return;
     }
 
-    // Block scrolling with events instead of styling <html>/<body>. Changing
-    // their overflow or position stops the document being the scroller, which
-    // breaks the sticky .safari-toolbar-fixer strip and lets iOS Safari 26
-    // paint an opaque toolbar.
     const canScroll = (target: EventTarget | null) => {
       let element = target instanceof Element ? target : null;
 
@@ -413,22 +530,34 @@ function useScrollLock(locked: boolean) {
       }
     };
 
-    // Touch drags outside a scrollable area would otherwise scroll the page
-    // behind the overlay on iOS.
     const onTouchMove = (event: TouchEvent) => {
       if (event.touches.length === 1 && !canScroll(event.target)) {
         event.preventDefault();
       }
     };
 
+    const lockedX = window.scrollX;
+    const lockedY = window.scrollY;
+    const onScroll = () => {
+      if (window.scrollY !== lockedY || window.scrollX !== lockedX) {
+        window.scrollTo(lockedX, lockedY);
+      }
+    };
+
+    const root = document.documentElement;
+    root.dataset.scrollLocked = "";
+
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("touchmove", onTouchMove, { passive: false });
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll);
 
     return () => {
+      delete root.dataset.scrollLocked;
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll);
     };
   }, [locked]);
 }
@@ -455,16 +584,24 @@ export function CardGallery({
   const [dismissing, setDismissing] = useState(false);
   const [ready, setReady] = useState(false);
   const [pinching, setPinching] = useState(false);
+  const invalidateRef = useRef<(() => void) | null>(null);
   const [warm, setWarm] = useState<CardEntry | null>(null);
   const [queued, setQueued] = useState<CardEntry | null>(null);
   const [intro, setIntro] = useState(() => !prefersReducedMotion());
   const [overlayTop, setOverlayTop] = useState(0);
-  const [landed, setLanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [mobile, setMobile] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectKey, setInspectKey] = useState(0);
+  // Kept out of React state: re-rendering the whole grid on every landing
+  // cost frames mid-flyout. Landed tiles are shown straight on the element.
+  const landed = useRef(new Set<string>());
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const glowRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const inspectRef = useRef<HTMLDivElement>(null);
+  const flatRef = useRef<HTMLButtonElement>(null);
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -504,6 +641,7 @@ export function CardGallery({
               y: oy - panStartRef.current.y,
             }
           : { x: 0, y: 0 };
+      invalidateRef.current?.();
     },
     {
       scaleBounds: { min: 1, max: 1.2 },
@@ -515,6 +653,16 @@ export function CardGallery({
   const measure = (id: string): TileRect | null => {
     const element = tiles.current.get(id);
 
+    if (!element) {
+      return null;
+    }
+
+    const box = element.getBoundingClientRect();
+
+    return { x: box.left, y: box.top, width: box.width, height: box.height };
+  };
+
+  const measureElement = (element: Element | null): TileRect | null => {
     if (!element) {
       return null;
     }
@@ -544,12 +692,51 @@ export function CardGallery({
       return;
     }
 
-    setRect(measured);
     setOverlayTop(window.scrollY);
-    setActiveId(card.id);
     setReady(false);
+    setInspecting(false);
+
+    if (isMobileViewer()) {
+      setMobile(true);
+      setRect(null);
+      setWarm(card);
+    } else {
+      setMobile(false);
+      setRect(measured);
+    }
+
+    setActiveId(card.id);
     setOpen(true);
   };
+
+  const startInspect = () => {
+    if (!mobile || inspecting) {
+      return;
+    }
+
+    const launch = measureElement(flatRef.current);
+
+    if (!launch) {
+      return;
+    }
+
+    setRect(launch);
+    setReady(false);
+    setInspectKey((key) => key + 1);
+    setInspecting(true);
+  };
+
+  const exitInspect = () => {
+    setInspecting(false);
+  };
+
+  const endInspect = useCallback(() => {
+    setRect(null);
+    setReady(false);
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    panStartRef.current = null;
+  }, []);
 
   const collapse = () => {
     if (!activeId) {
@@ -566,6 +753,7 @@ export function CardGallery({
     setActiveId(null);
     setRect(null);
     setReady(false);
+    setInspecting(false);
     zoomRef.current = 1;
     panRef.current = { x: 0, y: 0 };
     panStartRef.current = null;
@@ -603,7 +791,7 @@ export function CardGallery({
     }
 
     const update = () => {
-      const slot = slotRef.current;
+      const slot = mobile && inspecting ? inspectRef.current : slotRef.current;
       const glow = glowRef.current;
 
       if (!slot || !glow) {
@@ -620,22 +808,51 @@ export function CardGallery({
 
     update();
     window.addEventListener("resize", update);
-    // On mobile the whole card view scrolls, carrying the card with it.
     const content = contentRef.current;
-    content?.addEventListener("scroll", update, { passive: true });
+    const onScroll = () => {
+      update();
+      invalidateRef.current?.();
+    };
+    content?.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
       window.removeEventListener("resize", update);
-      content?.removeEventListener("scroll", update);
+      content?.removeEventListener("scroll", onScroll);
     };
-  }, [activeId]);
+  }, [activeId, mobile, inspecting]);
 
-  // Start each card at the top when switching cards on mobile.
   useLayoutEffect(() => {
     if (contentRef.current) {
       contentRef.current.scrollTop = 0;
     }
   }, [activeId]);
+
+  useLayoutEffect(() => {
+    const flat = flatRef.current;
+    const from = activeId ? measure(activeId) : null;
+
+    if (!mobile || !flat || !from || prefersReducedMotion()) {
+      return;
+    }
+
+    const to = flat.getBoundingClientRect();
+    const scale = from.width / to.width;
+
+    flat.style.transition = "none";
+    flat.style.transformOrigin = "0 0";
+    flat.style.transform = `translate(${from.x - to.left}px, ${from.y - to.top}px) scale(${scale})`;
+    flat.getBoundingClientRect();
+
+    const frame = requestAnimationFrame(() => {
+      flat.style.transition = `transform ${Math.round(
+        flightSmoothing * 2500,
+      )}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+      flat.style.transform = "";
+    });
+
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, mobile]);
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -677,19 +894,31 @@ export function CardGallery({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Tab" || event.key === "Escape") {
         event.preventDefault();
-        collapse();
+        if (mobile && inspecting) {
+          exitInspect();
+        } else {
+          collapse();
+        }
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
 
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeId, open, collapse]);
+  }, [activeId, open, collapse, mobile, inspecting]);
 
   useScrollLock(intro || Boolean(activeId && open));
 
+  useEffect(() => {
+    invalidateRef.current?.();
+  }, [activeId, open, ready, dismissing, warm, pinching, rect, inspecting]);
+
   const onIntroLand = useCallback((id: string) => {
-    setLanded((previous) => new Set(previous).add(id));
+    landed.current.add(id);
+    const tile = tiles.current.get(id);
+    if (tile) {
+      tile.style.visibility = "visible";
+    }
   }, []);
 
   const onIntroDone = useCallback(() => {
@@ -697,7 +926,7 @@ export function CardGallery({
   }, []);
 
   const active = cards.find((card) => card.id === activeId) ?? null;
-  const shown = (open || dismissing) && ready ? "true" : "false";
+  const shown = (open || dismissing) && (mobile || ready) ? "true" : "false";
   const slide: CSSProperties = dismissing
     ? {
         transform: "translateX(-12%)",
@@ -708,7 +937,13 @@ export function CardGallery({
   return (
     <div className={className}>
       <div
-        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)]"
+        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)] transition-[filter] ease-out data-[dimmed=true]:blur-[4px] motion-reduce:transition-none"
+        // On phones the blur starts clearing as soon as the modal starts
+        // closing, and quickly, instead of after the tint has faded out.
+        data-dimmed={mobile && dismissing ? "false" : shown}
+        style={{
+          transitionDuration: `${mobile && dismissing ? 150 : flightSmoothing * 1000}ms`,
+        }}
         onPointerMove={(event) => {
           if (event.pointerType !== "mouse") return;
           const { style } = event.currentTarget;
@@ -721,6 +956,7 @@ export function CardGallery({
             <button
               type="button"
               className="card-tile relative block w-full aspect-2.5/3.5 p-0 border-0 card-placeholder cursor-pointer overflow-hidden rounded-[5%/calc(5%*(2.5/3.5))]"
+              data-image-count={USE_CARD_PREVIEW && card.preview ? 1 : 2}
               ref={(element) => {
                 if (element) {
                   tiles.current.set(card.id, element);
@@ -730,8 +966,8 @@ export function CardGallery({
               }}
               style={{
                 visibility:
-                  (intro && !landed.has(card.id)) ||
-                  (activeId === card.id && ready && !dismissing)
+                  (intro && !landed.current.has(card.id)) ||
+                  (activeId === card.id && (mobile || ready) && !dismissing)
                     ? "hidden"
                     : "visible",
               }}
@@ -739,26 +975,43 @@ export function CardGallery({
               onPointerEnter={() => setWarm(card)}
               onFocus={() => setWarm(card)}
             >
-              <img
-                className="card-tile-image absolute inset-0 block w-full h-full object-cover"
-                src={card.preview ?? card.texture}
-                alt=""
-                draggable={false}
-                onLoad={markTileImageDone}
-                onError={markTileImageDone}
-              />
-              {card.mask && <CardShine mask={card.mask} />}
-              <img
-                className="card-tile-image absolute inset-0 block w-full h-full"
-                src={card.frame}
-                alt=""
-                draggable={false}
-                onLoad={markTileImageDone}
-                onError={markTileImageDone}
-              />
-              {card.frameMask && <CardShine mask={card.frameMask} />}
+              {USE_CARD_PREVIEW && card.preview ? (
+                // One image instead of photo + frame + six masked, blended
+                // shine layers: drawing those for the first time when an
+                // intro card landed cost frames on iPhone. The shine only
+                // shows on hover anyway.
+                <img
+                  className="card-tile-image absolute inset-0 block w-full h-full"
+                  src={card.preview}
+                  alt=""
+                  draggable={false}
+                  onLoad={markTileImageDone}
+                  onError={markTileImageDone}
+                />
+              ) : (
+                <>
+                  <img
+                    className="card-tile-image absolute inset-0 block w-full h-full object-cover"
+                    src={card.texture}
+                    alt=""
+                    draggable={false}
+                    onLoad={markTileImageDone}
+                    onError={markTileImageDone}
+                  />
+                  {card.mask && <CardShine mask={card.mask} />}
+                  <img
+                    className="card-tile-image absolute inset-0 block w-full h-full"
+                    src={card.frame}
+                    alt=""
+                    draggable={false}
+                    onLoad={markTileImageDone}
+                    onError={markTileImageDone}
+                  />
+                  {card.frameMask && <CardShine mask={card.frameMask} />}
+                </>
+              )}
               {(queued?.id === card.id ||
-                (activeId === card.id && open && !ready)) && (
+                (activeId === card.id && open && !ready && !mobile)) && (
                 <span
                   className="card-spinner"
                   role="status"
@@ -793,7 +1046,7 @@ export function CardGallery({
       <div
         {...bindPinch()}
         aria-hidden={active ? undefined : true}
-        className={`absolute inset-x-0 h-lvh touch-none overscroll-contain [--column-height:min(75svh,calc(50vw*3.5/2.5),44rem)] [--panel-width:clamp(14rem,22vw,20rem)] ${
+        className={`absolute inset-x-0 h-lvh touch-none overscroll-contain [--column-height:min(75svh,calc(50vw*3.5/2.5),44rem)] [--panel-width:clamp(16rem,30vw,28.75rem)] ${
           active
             ? open
               ? ""
@@ -809,9 +1062,6 @@ export function CardGallery({
             finish();
           }
         }}
-        // Absolute at the scroll position where the card opened, not fixed:
-        // iOS Safari 26 clips fixed elements at the top of its floating
-        // toolbar. Scrolling is locked while the card is open.
         style={{
           top: active ? overlayTop : 0,
           ...(dismissing
@@ -823,7 +1073,7 @@ export function CardGallery({
         }}
       >
         <div
-          className="absolute inset-x-0 -top-40 -bottom-40 bg-black/85 [backdrop-filter:blur(4px)] pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
+          className="absolute inset-x-0 -top-40 -bottom-40 bg-black/85 pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
           data-visible={shown}
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
@@ -835,88 +1085,97 @@ export function CardGallery({
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
 
-        {/* On mobile this is the scroller: the canvas and the text scroll
-            together natively, so the 3D card never lags behind. */}
+        <Canvas
+          flat
+          dpr={CANVAS_DPR}
+          camera={{ fov: 40, position: [0, 0, 6] }}
+          frameloop={active ? "demand" : "never"}
+          onPointerMissed={
+            mobile ? (inspecting ? exitInspect : undefined) : collapse
+          }
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: "100%",
+            height: "100lvh",
+            visibility: ready ? "visible" : "hidden",
+            ...slide,
+            ...((mobile ? inspecting : open) ? {} : { pointerEvents: "none" }),
+            ...(pinching ? { zIndex: 30 } : {}),
+          }}
+        >
+          <InvalidateBridge bridge={invalidateRef} />
+          {warm && (
+            <Suspense key={warm.id} fallback={null}>
+              <Warm card={warm} />
+            </Suspense>
+          )}
+          {active && rect && (
+            <Suspense fallback={null}>
+              <Flight
+                key={mobile ? `${active.id}-${inspectKey}` : active.id}
+                rect={rect}
+                source={() =>
+                  mobile ? measureElement(flatRef.current) : measure(active.id)
+                }
+                toRef={mobile ? inspectRef : slotRef}
+                smoothing={flightSmoothing}
+                open={mobile ? inspecting : open}
+                launched={ready}
+                hold={mobile ? false : dismissing}
+                tilt={flightTilt}
+                onClosed={mobile ? endInspect : finish}
+              >
+                <Card
+                  open={(mobile ? inspecting : open || dismissing) && ready}
+                  settle={flightSmoothing}
+                  tiltTargetRef={glowRef}
+                  zoomSourceRef={zoomRef}
+                  panSourceRef={panRef}
+                  src={active.src}
+                  texture={active.texture}
+                  mask={active.mask}
+                  frame={active.frame}
+                  frameMask={active.frameMask}
+                  relief={active.relief ?? CARD_DEFAULTS.relief}
+                  overscan={active.overscan ?? CARD_DEFAULTS.overscan}
+                  holo={active.holo ?? CARD_DEFAULTS.holo}
+                  frameHolo={active.frameHolo ?? CARD_DEFAULTS.frameHolo}
+                  glareStrength={
+                    active.glareStrength ?? CARD_DEFAULTS.glareStrength
+                  }
+                  glareSpread={active.glareSpread ?? CARD_DEFAULTS.glareSpread}
+                  foilBandPeriod={
+                    active.foilBandPeriod ?? CARD_DEFAULTS.foilBandPeriod
+                  }
+                  foilBandContrast={
+                    active.foilBandContrast ?? CARD_DEFAULTS.foilBandContrast
+                  }
+                  maxTilt={active.maxTilt ?? CARD_DEFAULTS.maxTilt}
+                />
+                <Ready
+                  key={mobile ? `${active.id}-${inspectKey}` : active.id}
+                  onReady={onReady}
+                />
+              </Flight>
+            </Suspense>
+          )}
+        </Canvas>
+
         <div
           ref={contentRef}
-          className="absolute inset-0 no-scrollbar max-md:overflow-y-auto max-md:overflow-x-hidden max-md:overscroll-contain max-md:[touch-action:pan-y]"
+          className="absolute inset-0 no-scrollbar md:pointer-events-none max-md:overflow-y-auto max-md:overflow-x-hidden max-md:overscroll-contain max-md:[touch-action:pan-y]"
+          style={
+            mobile && inspecting
+              ? { overflow: "hidden", pointerEvents: "none" }
+              : undefined
+          }
         >
-          <Canvas
-            flat
-            dpr={[1, 2]}
-            camera={{ fov: 40, position: [0, 0, 6] }}
-            frameloop={active ? "always" : "never"}
-            onPointerMissed={collapse}
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
-              height: "100lvh",
-              visibility: ready ? "visible" : "hidden",
-              ...slide,
-              ...(open ? {} : { pointerEvents: "none" }),
-              ...(pinching ? { zIndex: 30 } : {}),
-            }}
-          >
-            {warm && (
-              <Suspense key={warm.id} fallback={null}>
-                <Warm card={warm} />
-              </Suspense>
-            )}
-            {active && rect && (
-              <Suspense fallback={null}>
-                <Flight
-                  key={active.id}
-                  rect={rect}
-                  source={() => measure(active.id)}
-                  toRef={slotRef}
-                  smoothing={flightSmoothing}
-                  open={open}
-                  launched={ready}
-                  hold={dismissing}
-                  tilt={flightTilt}
-                  onClosed={finish}
-                >
-                  <Card
-                    open={(open || dismissing) && ready}
-                    settle={flightSmoothing}
-                    tiltTargetRef={glowRef}
-                    zoomSourceRef={zoomRef}
-                    panSourceRef={panRef}
-                    src={active.src}
-                    texture={active.texture}
-                    mask={active.mask}
-                    frame={active.frame}
-                    frameMask={active.frameMask}
-                    relief={active.relief ?? CARD_DEFAULTS.relief}
-                    overscan={active.overscan ?? CARD_DEFAULTS.overscan}
-                    holo={active.holo ?? CARD_DEFAULTS.holo}
-                    frameHolo={active.frameHolo ?? CARD_DEFAULTS.frameHolo}
-                    glareStrength={
-                      active.glareStrength ?? CARD_DEFAULTS.glareStrength
-                    }
-                    glareSpread={
-                      active.glareSpread ?? CARD_DEFAULTS.glareSpread
-                    }
-                    foilBandPeriod={
-                      active.foilBandPeriod ?? CARD_DEFAULTS.foilBandPeriod
-                    }
-                    foilBandContrast={
-                      active.foilBandContrast ?? CARD_DEFAULTS.foilBandContrast
-                    }
-                    maxTilt={active.maxTilt ?? CARD_DEFAULTS.maxTilt}
-                  />
-                  <Ready key={active.id} onReady={onReady} />
-                </Flight>
-              </Suspense>
-            )}
-          </Canvas>
-
           {active && (
             <>
               <div
-                className="group absolute inset-x-0 top-0 h-dvh grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:h-auto max-md:min-h-[calc(100lvh+1px)] max-md:grid-cols-1 max-md:grid-rows-none max-md:content-start max-md:justify-stretch max-md:items-start max-md:gap-6 max-md:pt-10 max-md:px-5 max-md:pb-32"
+                className="group absolute inset-x-0 top-0 h-dvh grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:h-auto max-md:min-h-[calc(100lvh+1px)] max-md:grid-cols-1 max-md:grid-rows-none max-md:content-start max-md:justify-stretch max-md:items-start max-md:gap-10 max-md:pt-10 max-md:px-5 max-md:pb-32"
                 data-visible={shown}
                 style={{
                   transitionDuration: `${flightSmoothing * 1000}ms`,
@@ -926,24 +1185,80 @@ export function CardGallery({
                 <div
                   ref={slotRef}
                   className="aspect-2.5/3.5 h-(--column-height) max-md:self-center max-md:h-auto max-md:w-[min(100%,calc(55svh*2.5/3.5))] max-md:justify-self-center"
-                  aria-hidden="true"
-                />
+                  aria-hidden={mobile ? undefined : true}
+                >
+                  {mobile && (
+                    <button
+                      ref={flatRef}
+                      type="button"
+                      aria-label={`Inspect ${active.name ?? active.id} in 3D`}
+                      onClick={startInspect}
+                      className="relative block w-full h-full p-0 border-0 card-placeholder cursor-pointer overflow-hidden rounded-[5%/calc(5%*(2.5/3.5))] pointer-events-auto will-change-transform"
+                      style={{
+                        visibility: rect && ready ? "hidden" : "visible",
+                        pointerEvents: inspecting ? "none" : undefined,
+                      }}
+                    >
+                      <img
+                        className="absolute inset-0 block w-full h-full object-cover"
+                        src={active.texture}
+                        alt=""
+                        draggable={false}
+                      />
+                      <img
+                        className="absolute inset-0 block w-full h-full"
+                        src={active.frame}
+                        alt=""
+                        draggable={false}
+                      />
+                      {inspecting && !ready && (
+                        <span
+                          className="card-spinner"
+                          role="status"
+                          aria-label="Loading 3D card"
+                        />
+                      )}
+                    </button>
+                  )}
+                </div>
                 <aside
                   ref={panelRef}
-                  className="no-scrollbar text-white/92 font-[system-ui,-apple-system,'Segoe_UI',sans-serif] flex flex-col max-md:justify-start justify-between gap-[clamp(1rem,2.5vh,2rem)] h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0 max-md:overflow-visible max-md:[mask-image:none]"
+                  style={
+                    mobile && inspecting
+                      ? { opacity: 0, pointerEvents: "none" }
+                      : undefined
+                  }
+                  className="no-scrollbar text-[#f3f0ea] font-['Inter',system-ui,sans-serif] flex flex-col max-md:justify-start justify-between gap-10 h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0 max-md:overflow-visible max-md:[mask-image:none]"
                 >
-                  <div>
-                    <h2 className="m-0 mb-2 text-2xl leading-[1.55] text-white font-bold">
+                  <div className="flex flex-col gap-3.5">
+                    <h2
+                      className="panel-rise m-0 font-['Archivo','Inter',system-ui,sans-serif] [font-stretch:125%] text-[clamp(1.75rem,2.5vw,2.25rem)] font-black uppercase leading-[0.95] tracking-[-0.02em] text-[#f6f3ee]"
+                      style={rise(0)}
+                    >
                       {active.name ?? active.id}
                     </h2>
-                    <p className="m-0 mb-8 text-[0.95rem] leading-[1.55] text-white/75">
+                    {active.headline && (
+                      <p
+                        className="panel-rise m-0 text-xs font-semibold uppercase tracking-[0.08em] text-[#f5c518]"
+                        style={rise(1)}
+                      >
+                        {active.headline}
+                      </p>
+                    )}
+                    <p
+                      className="panel-rise m-0 mt-1 text-[0.97rem] leading-[1.6] text-[#cfcad8]"
+                      style={rise(2)}
+                    >
                       {active.info ?? LOREM_INFO}
                     </p>
-                    <p className="m-0 text-xs leading-[1.55] text-white/50">
+                    <p
+                      className="panel-rise m-0 mt-[26px] text-[11px] uppercase tracking-[0.06em] text-[#8f8a9c]"
+                      style={rise(3)}
+                    >
                       Photo: {active.photoCredit ?? "Chris Hyde / Getty Images"}
                     </p>
                   </div>
-                  <div className="flex flex-col gap-[clamp(2.2rem,2.5vh,1.75rem)]">
+                  <div className="flex flex-col gap-9">
                     {(() => {
                       const stats =
                         active.stats ?? (active.medals ? [] : LOREM_STATS);
@@ -952,23 +1267,33 @@ export function CardGallery({
                         return null;
                       }
 
+                      const columns = Math.min(Math.max(stats.length, 3), 4);
+
                       return (
-                        <dl className="flex flex-row flex-wrap gap-y-8 gap-x-18 m-0">
+                        <dl
+                          className="panel-rise m-0 grid pt-px pl-px grid-cols-[repeat(var(--stat-columns),minmax(max-content,1fr))] max-md:grid-cols-[repeat(3,minmax(max-content,1fr))]"
+                          style={
+                            {
+                              "--stat-columns": columns,
+                              ...rise(4),
+                            } as CSSProperties
+                          }
+                        >
                           {stats.map((stat, index) => (
                             <div
                               key={`${stat.label}-${index}`}
-                              className="flex flex-col gap-[0.1rem]"
+                              className={`-mt-px -ml-px flex flex-col-reverse justify-end gap-2.5 border border-[#4a4458] px-3.5 py-4 ${statCorners(index, stats.length, columns, STAT_CORNERS.md)} ${statCorners(index, stats.length, 3, STAT_CORNERS.phone)}`}
                             >
-                              <dt className="flex items-baseline gap-[0.15em] text-4xl font-medium leading-none tracking-[-0.02em]">
+                              <dt className="text-[11px] leading-[1.45] uppercase tracking-[0.04em] text-[#a9a3b6] whitespace-pre-line">
+                                {stat.label}
+                              </dt>
+                              <dd className="m-0 flex items-baseline gap-1 text-[2.25rem] md:text-[3.125rem] font-bold leading-[0.95] tracking-[-0.5px] tabular-nums">
                                 {stat.value}
                                 {stat.suffix && (
-                                  <span className="text-xl font-normal tracking-normal text-white/80">
+                                  <span className="text-xl font-medium tracking-normal text-[#cfcad8]">
                                     {stat.suffix}
                                   </span>
                                 )}
-                              </dt>
-                              <dd className="mt-1 text-sm text-white/60 whitespace-pre-line">
-                                {stat.label}
                               </dd>
                             </div>
                           ))}
@@ -976,7 +1301,9 @@ export function CardGallery({
                       );
                     })()}
                     {active.medals && (
-                      <MedalHighlights medals={active.medals} />
+                      <div className="panel-rise" style={rise(5)}>
+                        <MedalTable medals={active.medals} />
+                      </div>
                     )}
                   </div>
                 </aside>
@@ -985,12 +1312,26 @@ export function CardGallery({
           )}
         </div>
 
+        {active && mobile && (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 grid h-dvh place-items-center px-5"
+            aria-hidden="true"
+          >
+            <div
+              ref={inspectRef}
+              className="aspect-2.5/3.5 w-[min(80%,calc(60svh*2.5/3.5))]"
+            />
+          </div>
+        )}
+
         {active && (
           <>
             <button
               type="button"
-              aria-label="Close"
-              onClick={collapse}
+              aria-label={
+                mobile && inspecting ? "Back to card details" : "Close"
+              }
+              onClick={mobile && inspecting ? exitInspect : collapse}
               className="group/close absolute top-[clamp(1rem,3vh,2rem)] right-[clamp(1rem,3vw,2rem)] z-40 grid md:hidden place-items-center size-11 rounded-full text-white bg-transparent cursor-pointer opacity-0 pointer-events-none data-[visible=true]:opacity-100 data-[visible=true]:pointer-events-auto transition-[opacity,background-color] ease-out hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none"
               data-visible={shown}
               style={{
@@ -1013,7 +1354,24 @@ export function CardGallery({
                   strokeWidth={1}
                   className="opacity-80 transition-opacity group-hover/close:opacity-100"
                 />
-                <path d="M17 17l10 10M27 17L17 27" strokeWidth={1.5} />
+                {/* X morphs into a back arrow in the mobile 3D view: the X's
+                    two strokes shorten and slide left into the arrowhead,
+                    and the shaft grows out of the middle. */}
+                {(mobile && inspecting ? BACK_ARROW : CLOSE_X).map(
+                  (stroke, index) => (
+                    <line
+                      key={index}
+                      x1={-0.5}
+                      x2={0.5}
+                      y1={0}
+                      y2={0}
+                      strokeWidth={1.5}
+                      vectorEffect="non-scaling-stroke"
+                      className="transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                      style={{ transform: stroke, transformOrigin: "0 0" }}
+                    />
+                  ),
+                )}
               </svg>
             </button>
           </>
