@@ -4,15 +4,7 @@ import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import glsl from "vite-plugin-glsl";
 
-const onGitHubPages = process.env.GITHUB_ACTIONS === "true";
-
-const base = onGitHubPages ? "/ph-holo-cards/" : "/";
-
-const siteUrl =
-  process.env.SITE_URL ??
-  (onGitHubPages
-    ? "https://raycasimiro.github.io/ph-holo-cards/"
-    : "https://pinastcg.raycasimiro.com/");
+const siteUrl = process.env.SITE_URL ?? "https://pinastcg.raycasimiro.com/";
 
 function siteUrlPlugin(): Plugin {
   return {
@@ -22,7 +14,6 @@ function siteUrlPlugin(): Plugin {
 }
 
 export default defineConfig({
-  base,
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),
