@@ -6,19 +6,19 @@ import {
 } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import type { RefObject } from "react";
+import type { CSSProperties, RefObject } from "react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { CardEntry } from "./CardGallery";
 import type { TileRect } from "./cardMetrics";
 import {
   CANVAS_DPR,
-  USE_CARD_PREVIEW,
   CARD_HEIGHT,
   CARD_WIDTH,
   cardCameraDistance,
   frameDelta,
   tileToWorld,
+  USE_CARD_PREVIEW,
 } from "./cardMetrics";
 import { BURST_PACK_WIDTH, createPackBurst } from "./packBurst";
 
@@ -94,11 +94,13 @@ const PACK_SHARE_OF_VIEW_HEIGHT = 0.5;
 
 const OVERSCAN_PX = 160;
 const PACK_MAX_SHARE_OF_VIEW_WIDTH = 0.72;
-// Phones (narrower than the md breakpoint) show the pack bigger. The logo
-// link under the pack follows these shares in its max-md: top (see below).
 const PHONE_MAX_WIDTH_PX = 768;
 const PHONE_PACK_SHARE_OF_VIEW_HEIGHT = 0.58;
 const PHONE_PACK_MAX_SHARE_OF_VIEW_WIDTH = 0.86;
+
+function visibleViewHeight(frameHeightPx: number) {
+  return Math.max(Math.min(window.innerHeight, frameHeightPx), 1);
+}
 
 function packShares(viewportWidthPx: number) {
   return viewportWidthPx < PHONE_MAX_WIDTH_PX
@@ -143,6 +145,19 @@ THREE.DefaultLoadingManager.itemEnd = (url) => {
 };
 
 useGLTF.preload(PACK_URL);
+
+let loadedPackScene: THREE.Object3D | null = null;
+
+export function releasePackIntro() {
+  loadedPackScene?.traverse((object) => {
+    if (object instanceof THREE.Mesh) {
+      object.geometry.dispose();
+    }
+  });
+  loadedPackScene = null;
+  useGLTF.clear(PACK_URL);
+  useTexture.clear([PACK_ART_URL, PACK_SHINE_MASK_URL, PACK_FOIL_URL]);
+}
 useTexture.preload(PACK_ART_URL);
 useTexture.preload(PACK_SHINE_MASK_URL);
 useTexture.preload(PACK_FOIL_URL);
@@ -188,8 +203,6 @@ function useEasedPercent(target: number) {
   return shown;
 }
 
-// About -54 dB: low enough to keep the quiet slide-in at the start of the
-// flyout sound, which -40 dB treated as silence and skipped (0.2 s early).
 const SILENCE_THRESHOLD = 0.002;
 const ATTACK_LEAD = 0.005;
 
@@ -201,9 +214,17 @@ interface Sound {
 type Sounds = ReturnType<typeof createSounds>;
 
 let audioContext: AudioContext | null = null;
+let decodeContext: OfflineAudioContext | null = null;
 let soundMuted = false;
 
-function getAudioContext() {
+function hasUserActivation() {
+  const activation = (
+    navigator as Navigator & { userActivation?: { isActive: boolean } }
+  ).userActivation;
+  return activation ? activation.isActive : true;
+}
+
+function startAudioContext() {
   if (!audioContext) {
     const Context =
       window.AudioContext ??
@@ -211,7 +232,18 @@ function getAudioContext() {
         .webkitAudioContext;
     audioContext = Context ? new Context() : null;
   }
+  if (audioContext && audioContext.state !== "running") {
+    audioContext.resume().catch(() => {});
+  }
   return audioContext;
+}
+
+function getDecodeContext() {
+  decodeContext ??=
+    typeof OfflineAudioContext === "undefined"
+      ? null
+      : new OfflineAudioContext(2, 1, 44100);
+  return decodeContext;
 }
 
 function soundStart(buffer: AudioBuffer) {
@@ -232,18 +264,18 @@ function soundStart(buffer: AudioBuffer) {
 }
 
 function createSound(url: string): Sound {
-  const context = getAudioContext();
+  const decoder = getDecodeContext();
   let buffer: AudioBuffer | null = null;
   let offset = 0;
   let source: AudioBufferSourceNode | null = null;
 
-  if (context) {
+  if (decoder) {
     fetch(url)
       .then((response) => response.arrayBuffer())
       .then(
         (data) =>
           new Promise<AudioBuffer>((resolve, reject) =>
-            context.decodeAudioData(data, resolve, reject),
+            decoder.decodeAudioData(data, resolve, reject),
           ),
       )
       .then((decoded) => {
@@ -263,10 +295,11 @@ function createSound(url: string): Sound {
   };
 
   const play = () => {
+    const context = audioContext;
     if (!context || !buffer || soundMuted) {
       return;
     }
-    if (context.state !== "running") {
+    if (context.state !== "running" && hasUserActivation()) {
       context.resume().catch(() => {});
     }
     pause();
@@ -297,11 +330,10 @@ function createSounds() {
 
 function unlockSounds() {
   soundMuted = false;
-  const context = getAudioContext();
+  const context = startAudioContext();
   if (!context) {
     return;
   }
-  context.resume().catch(() => {});
   const silence = context.createBufferSource();
   silence.buffer = context.createBuffer(1, 1, context.sampleRate);
   silence.connect(context.destination);
@@ -313,14 +345,18 @@ function muteSounds() {
 }
 
 if (typeof window !== "undefined") {
+  const unlockEvents = ["pointerdown", "pointerup", "touchend", "keydown"];
   const stopListening = () => {
-    for (const type of ["pointerdown", "keydown", "touchend"]) {
+    for (const type of unlockEvents) {
       window.removeEventListener(type, unlockOnce, true);
     }
   };
   const unlockOnce = () => {
-    const context = getAudioContext();
-    if (!context || context.state === "running") {
+    if (!hasUserActivation()) {
+      return;
+    }
+    const context = startAudioContext();
+    if (!context) {
       stopListening();
       return;
     }
@@ -333,7 +369,7 @@ if (typeof window !== "undefined") {
       () => {},
     );
   };
-  for (const type of ["pointerdown", "keydown", "touchend"]) {
+  for (const type of unlockEvents) {
     window.addEventListener(type, unlockOnce, true);
   }
 }
@@ -351,6 +387,7 @@ interface PackIntroProps {
 
 export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
   const [pageTop] = useState(() => window.scrollY);
+  const [viewHeight, setViewHeight] = useState(() => window.innerHeight);
   const control = useRef<IntroControl>({ autoTear: false });
   const [ready, setReady] = useState(false);
   const [filesDone, setFilesDone] = useState(0);
@@ -428,10 +465,25 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onDone, revealed, promptingSound]);
 
+  useEffect(() => {
+    const syncViewHeight = () => setViewHeight(window.innerHeight);
+    window.addEventListener("resize", syncViewHeight);
+    window.visualViewport?.addEventListener("resize", syncViewHeight);
+    return () => {
+      window.removeEventListener("resize", syncViewHeight);
+      window.visualViewport?.removeEventListener("resize", syncViewHeight);
+    };
+  }, []);
+
   return (
     <div
       className="absolute inset-x-0 h-lvh z-50 touch-none select-none overscroll-contain"
-      style={{ top: pageTop }}
+      style={
+        {
+          top: pageTop,
+          "--view-h": `min(${viewHeight}px, 100lvh)`,
+        } as CSSProperties
+      }
     >
       <Canvas
         flat
@@ -494,24 +546,21 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
       </div>
       {revealed && (
         <div
-          // Below the pack: its centre (54lvh) plus half its height, which
-          // is min(height share / 2 of the view, width share * 0.73 / 0.51 / 2
-          // of the width): 0.5 and 0.72 here, 0.58 and 0.86 on phones.
-          className="pointer-events-none absolute inset-x-0 z-1 flex justify-center top-[calc(54lvh+min(25lvh,51.5vw)+3rem)] max-md:top-[calc(54lvh+min(29lvh,61.5vw)+2.5rem)] transition-opacity duration-300 ease-out"
+          className="pointer-events-none absolute inset-x-0 z-1 flex justify-center top-[calc(var(--view-h)-max(2.5rem,env(safe-area-inset-bottom)+1rem))] max-md:top-[calc(var(--view-h)-max(1rem,env(safe-area-inset-bottom)+1rem))] -translate-y-full transition-opacity duration-300 ease-out"
           style={{ opacity: opened ? 0 : 1 }}
         >
           <a
             href="https://www.raycasimiro.com/?utm_source=team-pinas-holo-cards&utm_medium=intro"
             target="_blank"
             rel="noopener"
-            className={`group flex items-center gap-2 text-sm text-white/60 no-underline transition-colors hover:text-white ${
+            className={`group flex items-center gap-2 text-xs sm:text-sm text-white/60 no-underline transition-colors hover:text-white ${
               opened ? "" : "pointer-events-auto"
             }`}
           >
             <img
               src={`${import.meta.env.BASE_URL}raycasimiro.svg`}
               alt=""
-              className="h-6 w-auto opacity-60 transition-opacity group-hover:opacity-100"
+              className="h-4 sm:h-6 w-auto opacity-60 transition-opacity group-hover:opacity-100"
               draggable={false}
             />
             raycasimiro.com
@@ -525,12 +574,12 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
             aria-modal="true"
             aria-labelledby="sound-prompt-title"
             aria-describedby="sound-prompt-text"
-            className="flex w-full min-w-70 max-w-140 flex-col rounded-[36px] bg-[#2e1065]/70 p-3 backdrop-blur-xl text-[#e6e0e9] sm:w-auto sm:max-w-sm"
+            className="flex w-full min-w-70 max-w-100 flex-col rounded-[36px] bg-[#2e1065]/70 p-3 backdrop-blur-sm text-[#e6e0e9] sm:w-auto sm:max-w-sm"
           >
             <div className="px-3 pt-3">
               <h2
                 id="sound-prompt-title"
-                className="m-0 text-lg text-white leading-8 font-normal"
+                className="m-0 text-lg text-white leading-8 font-medium"
               >
                 Turn on sound?
               </h2>
@@ -538,11 +587,11 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
                 id="sound-prompt-text"
                 className="mt-2 mb-0 text-sm leading-5 tracking-[0.25px] text-[#cac4d0]"
               >
-                Opening the pack is better with sound. Make sure your phone
+                Opening the pack is better with sound. Make sure your device
                 isn't on silent.
               </p>
             </div>
-            <div className="mt-6 flex gap-2">
+            <div className="mt-4 flex gap-2">
               <button
                 type="button"
                 onClick={() => chooseSound(false)}
@@ -553,7 +602,7 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
               <button
                 type="button"
                 onClick={() => chooseSound(true)}
-                className="h-12 flex-1 cursor-pointer rounded-full border-0 bg-[#5ff2ee] px-4 text-sm leading-5 font-medium tracking-[0.1px] text-[#070811] transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5ff2ee] active:brightness-95"
+                className="h-12 flex-1 cursor-pointer rounded-full border-0 bg-[#5ff2ee] px-4 text-sm leading-5 font-semibold tracking-[0.1px] text-[#070811] transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5ff2ee] active:brightness-95"
               >
                 Turn on sound
               </button>
@@ -622,6 +671,9 @@ function IntroScene({
     onOpenedRef.current = onOpened;
   }, [onReady, onProcessed, onOpened]);
   const { scene } = useGLTF(PACK_URL);
+  useEffect(() => {
+    loadedPackScene = scene;
+  }, [scene]);
   const packArt = useTexture(PACK_ART_URL);
   const packShineMask = useTexture(PACK_SHINE_MASK_URL);
   const packFoilImage = useTexture(PACK_FOIL_URL);
@@ -742,10 +794,6 @@ function IntroScene({
     const foil = makePackMaterial(foilImage, null);
     const strip = makePackMaterial(foilImage, null);
 
-    // Transparent twins, drawn once while loading. Fading the pack and strip
-    // makes their materials transparent, which needs another shader program;
-    // compiling it then cost 50-70 ms frames on iPhone. The twins keep that
-    // program compiled, so the switch reuses it.
     const twin = (material: THREE.MeshPhysicalMaterial) => {
       const copy = makePackMaterial(
         foilImage,
@@ -997,7 +1045,7 @@ function IntroScene({
     const camera = frameState.camera as THREE.PerspectiveCamera;
     const size = {
       width: frameState.size.width,
-      height: Math.max(frameState.size.height - OVERSCAN_PX, 1),
+      height: visibleViewHeight(frameState.size.height - OVERSCAN_PX),
     };
     const overscan = frameState.size.height / size.height;
     const canvasRect = frameState.gl.domElement.getBoundingClientRect();
@@ -1374,11 +1422,6 @@ function IntroScene({
     });
 
     if (warmupFrames.current > 0) {
-      // First warmup frame: draw every shader variant the flyout will switch
-      // to, so none compiles mid-animation. Each variant is drawn with a
-      // material that keeps it (a clipped card clone, the pack's transparent
-      // twins); switching one material back and forth would let three.js
-      // drop the program again once nothing used it.
       const variants = warmupFrames.current === WARMUP_FRAMES;
       meshes.current.forEach((mesh, index) => {
         if (!mesh) {
@@ -1659,7 +1702,6 @@ function loadImage(src: string) {
 
 async function makeCardTexture(card: CardEntry, widthPx: number) {
   const width = Math.round(THREE.MathUtils.clamp(widthPx, 256, 1000));
-  // Same images as the tiles, so the flyout card matches the tile it lands on.
   const preview = USE_CARD_PREVIEW && card.preview;
   const [photo, frame] = await Promise.all(
     preview
@@ -1684,7 +1726,6 @@ async function makeCardTexture(card: CardEntry, widthPx: number) {
   context.fillRect(0, 0, width, height);
 
   if (!frame) {
-    // The preview already has the photo, frame and rounded corners.
     context.drawImage(photo, 0, 0, width, height);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;

@@ -1,10 +1,9 @@
-import { MeshPortalMaterial } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
 import { Canvas, useFrame, useLoader, useThree } from "@react-three/fiber";
 import * as easing from "maath/easing";
 import { RoundedPlaneGeometry } from "maath/geometry";
 import type { RefObject } from "react";
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { cardModelLoader } from "./cardModelLoader";
 import {
@@ -93,34 +92,80 @@ type CardProps = Required<
     panSourceRef?: RefObject<{ x: number; y: number }>;
   };
 
-interface FrameUniforms {
-  [uniform: string]: THREE.IUniform<unknown>;
-  uFrame: THREE.IUniform<THREE.Texture>;
-  uMask: THREE.IUniform<THREE.Texture>;
-  uPointer: THREE.IUniform<THREE.Vector2>;
-  uHover: THREE.IUniform<number>;
-  uIntensity: THREE.IUniform<number>;
-  uGlareStrength: THREE.IUniform<number>;
-  uGlareSpread: THREE.IUniform<number>;
-  uFoilBandPeriod: THREE.IUniform<number>;
-  uFoilBandContrast: THREE.IUniform<number>;
+const CARD_GEOMETRY = new RoundedPlaneGeometry(
+  CARD_WIDTH,
+  CARD_HEIGHT,
+  CARD_RADIUS,
+);
+
+const CARD_STENCIL_REF = 1;
+
+let windowMaterial: THREE.MeshBasicMaterial | null = null;
+let photoMaterial: THREE.ShaderMaterial | null = null;
+let frameMaterial: THREE.ShaderMaterial | null = null;
+
+function sharedWindowMaterial() {
+  windowMaterial ??= new THREE.MeshBasicMaterial({
+    color: 0x000000,
+    depthWrite: false,
+    stencilWrite: true,
+    stencilRef: CARD_STENCIL_REF,
+    stencilFunc: THREE.AlwaysStencilFunc,
+    stencilZPass: THREE.ReplaceStencilOp,
+  });
+  return windowMaterial;
 }
 
-interface FoilUniforms {
-  [uniform: string]: THREE.IUniform<unknown>;
-  uPhoto: THREE.IUniform<THREE.Texture>;
-  uMask: THREE.IUniform<THREE.Texture>;
-  uMaskFit: THREE.IUniform<THREE.Vector2>;
-  uPointer: THREE.IUniform<THREE.Vector2>;
-  uHover: THREE.IUniform<number>;
-  uIntensity: THREE.IUniform<number>;
-  uGlareStrength: THREE.IUniform<number>;
-  uGlareSpread: THREE.IUniform<number>;
-  uFoilBandPeriod: THREE.IUniform<number>;
-  uFoilBandContrast: THREE.IUniform<number>;
-  uCardFromPhoto: THREE.IUniform<THREE.Matrix4>;
-  uCardCamera: THREE.IUniform<THREE.Vector3>;
-  uCardHalf: THREE.IUniform<THREE.Vector2>;
+function sharedPhotoMaterial() {
+  photoMaterial ??= new THREE.ShaderMaterial({
+    uniforms: {
+      uPhoto: { value: null },
+      uMask: { value: null },
+      uMaskFit: { value: new THREE.Vector2(1, 1) },
+      uPointer: { value: new THREE.Vector2() },
+      uHover: { value: 0 },
+      uIntensity: { value: 0 },
+      uGlareStrength: { value: 0 },
+      uGlareSpread: { value: 0 },
+      uFoilBandPeriod: { value: 0 },
+      uFoilBandContrast: { value: 0 },
+      uCardFromPhoto: { value: new THREE.Matrix4() },
+      uCardCamera: { value: new THREE.Vector3() },
+      uCardHalf: {
+        value: new THREE.Vector2(CARD_WIDTH / 2, CARD_HEIGHT / 2),
+      },
+    },
+    defines: CARD_DEFINES,
+    vertexShader: PHOTO_VERTEX,
+    fragmentShader: PHOTO_FRAGMENT,
+    side: THREE.DoubleSide,
+    stencilWrite: true,
+    stencilRef: CARD_STENCIL_REF,
+    stencilFunc: THREE.EqualStencilFunc,
+  });
+  return photoMaterial;
+}
+
+function sharedFrameMaterial() {
+  frameMaterial ??= new THREE.ShaderMaterial({
+    uniforms: {
+      uFrame: { value: null },
+      uMask: { value: null },
+      uPointer: { value: new THREE.Vector2() },
+      uHover: { value: 0 },
+      uIntensity: { value: 0 },
+      uGlareStrength: { value: 0 },
+      uGlareSpread: { value: 0 },
+      uFoilBandPeriod: { value: 0 },
+      uFoilBandContrast: { value: 0 },
+    },
+    defines: CARD_DEFINES,
+    vertexShader: FRAME_VERTEX,
+    fragmentShader: FRAME_FRAGMENT,
+    transparent: true,
+    depthWrite: false,
+  });
+  return frameMaterial;
 }
 
 function textureSize(texture: THREE.Texture) {
@@ -148,7 +193,6 @@ function PhotoLayer({
     mask ?? NO_MASK,
   ]) as [THREE.Texture, THREE.Texture];
   const meshRef = useRef<THREE.Mesh>(null);
-  const materialRef = useRef<THREE.ShaderMaterial>(null);
   const liveRelief = useRef(0);
   const liveHolo = useRef(0);
   const liveGlare = useRef(0);
@@ -159,7 +203,9 @@ function PhotoLayer({
 
   preparePhotoTextures(colorMap, maskMap, maxAnisotropy);
 
-  const uniforms = useMemo<FoilUniforms>(() => {
+  const material = sharedPhotoMaterial();
+
+  useLayoutEffect(() => {
     const photoSize = textureSize(colorMap);
     const maskSize = textureSize(maskMap);
     const ratio =
@@ -169,29 +215,13 @@ function PhotoLayer({
           maskSize.height /
           (photoSize.width / photoSize.height);
 
-    return {
-      uPhoto: { value: colorMap },
-      uMask: { value: maskMap },
-      uMaskFit: {
-        value:
-          ratio < 1
-            ? new THREE.Vector2(1 / ratio, 1)
-            : new THREE.Vector2(1, ratio),
-      },
-      uPointer: { value: new THREE.Vector2() },
-      uHover: { value: 0 },
-      uIntensity: { value: holo },
-      uGlareStrength: { value: glareStrength },
-      uGlareSpread: { value: glareSpread },
-      uFoilBandPeriod: { value: foilBandPeriod },
-      uFoilBandContrast: { value: foilBandContrast },
-      uCardFromPhoto: { value: new THREE.Matrix4() },
-      uCardCamera: { value: new THREE.Vector3() },
-      uCardHalf: {
-        value: new THREE.Vector2(CARD_WIDTH / 2, CARD_HEIGHT / 2),
-      },
-    };
-  }, [colorMap, maskMap]);
+    material.uniforms.uPhoto.value = colorMap;
+    material.uniforms.uMask.value = maskMap;
+    (material.uniforms.uMaskFit as THREE.IUniform<THREE.Vector2>).value.set(
+      ratio < 1 ? 1 / ratio : 1,
+      ratio < 1 ? 1 : ratio,
+    );
+  }, [material, colorMap, maskMap]);
 
   const layer = useMemo(() => {
     const mesh = gltf.scene.getObjectByProperty("isMesh", true) as
@@ -224,41 +254,38 @@ function PhotoLayer({
   useFrame((state, rawDelta) => {
     const delta = frameDelta(rawDelta);
     const mesh = meshRef.current;
-    const material = materialRef.current;
 
     if (!mesh) {
       return;
     }
 
-    if (material) {
-      (material.uniforms.uPointer as THREE.IUniform<THREE.Vector2>).value.copy(
-        cardPointer.pointer,
-      );
-      material.uniforms.uHover.value = cardPointer.hover;
+    (material.uniforms.uPointer as THREE.IUniform<THREE.Vector2>).value.copy(
+      cardPointer.pointer,
+    );
+    material.uniforms.uHover.value = cardPointer.hover;
 
-      if (
-        easing.damp(liveHolo, "current", open ? holo : 0, settle * 0.8, delta)
-      ) {
-        state.invalidate();
-      }
-      material.uniforms.uIntensity.value = liveHolo.current;
-
-      if (
-        easing.damp(
-          liveGlare,
-          "current",
-          open ? glareStrength : 0,
-          settle * 0.8,
-          delta,
-        )
-      ) {
-        state.invalidate();
-      }
-      material.uniforms.uGlareStrength.value = liveGlare.current;
-      material.uniforms.uGlareSpread.value = glareSpread;
-      material.uniforms.uFoilBandPeriod.value = foilBandPeriod;
-      material.uniforms.uFoilBandContrast.value = foilBandContrast;
+    if (
+      easing.damp(liveHolo, "current", open ? holo : 0, settle * 0.8, delta)
+    ) {
+      state.invalidate();
     }
+    material.uniforms.uIntensity.value = liveHolo.current;
+
+    if (
+      easing.damp(
+        liveGlare,
+        "current",
+        open ? glareStrength : 0,
+        settle * 0.8,
+        delta,
+      )
+    ) {
+      state.invalidate();
+    }
+    material.uniforms.uGlareStrength.value = liveGlare.current;
+    material.uniforms.uGlareSpread.value = glareSpread;
+    material.uniforms.uFoilBandPeriod.value = foilBandPeriod;
+    material.uniforms.uFoilBandContrast.value = foilBandContrast;
 
     const camera = state.camera as THREE.PerspectiveCamera;
 
@@ -293,33 +320,25 @@ function PhotoLayer({
       -scale * liveDepth * layer.frontOffset - PLANE_CLEARANCE,
     );
 
-    if (material) {
-      mesh.updateMatrix();
+    mesh.updateMatrix();
 
-      (
-        material.uniforms.uCardFromPhoto as THREE.IUniform<THREE.Matrix4>
-      ).value.copy(mesh.matrix);
-      (
-        material.uniforms.uCardCamera as THREE.IUniform<THREE.Vector3>
-      ).value.copy(cardPointer.camera);
-    }
+    (
+      material.uniforms.uCardFromPhoto as THREE.IUniform<THREE.Matrix4>
+    ).value.copy(mesh.matrix);
+    (material.uniforms.uCardCamera as THREE.IUniform<THREE.Vector3>).value.copy(
+      cardPointer.camera,
+    );
   });
 
   return (
     <mesh
       ref={meshRef}
       geometry={layer.geometry}
+      material={material}
       rotation={[Math.PI / 2, 0, 0]}
-    >
-      <shaderMaterial
-        ref={materialRef}
-        uniforms={uniforms}
-        defines={CARD_DEFINES}
-        vertexShader={PHOTO_VERTEX}
-        fragmentShader={PHOTO_FRAGMENT}
-        side={THREE.DoubleSide}
-      />
-    </mesh>
+      renderOrder={-1}
+      raycast={() => null}
+    />
   );
 }
 
@@ -339,7 +358,6 @@ function CardFrame({
     frame,
     frameMask ?? NO_MASK,
   ]) as [THREE.Texture, THREE.Texture];
-  const materialRef = useRef<THREE.ShaderMaterial>(null);
   const liveHolo = useRef(0);
   const liveGlare = useRef(0);
 
@@ -349,32 +367,15 @@ function CardFrame({
 
   prepareFrameTextures(frameMap, maskMap, maxAnisotropy);
 
-  const geometry = useMemo(
-    () => new RoundedPlaneGeometry(CARD_WIDTH, CARD_HEIGHT, CARD_RADIUS),
-    [],
-  );
+  const material = sharedFrameMaterial();
 
-  const uniforms = useMemo<FrameUniforms>(() => {
-    return {
-      uFrame: { value: frameMap },
-      uMask: { value: maskMap },
-      uPointer: { value: new THREE.Vector2() },
-      uHover: { value: 0 },
-      uIntensity: { value: holo },
-      uGlareStrength: { value: glareStrength },
-      uGlareSpread: { value: glareSpread },
-      uFoilBandPeriod: { value: foilBandPeriod },
-      uFoilBandContrast: { value: foilBandContrast },
-    };
-  }, [frameMap, maskMap]);
+  useLayoutEffect(() => {
+    material.uniforms.uFrame.value = frameMap;
+    material.uniforms.uMask.value = maskMap;
+  }, [material, frameMap, maskMap]);
 
   useFrame((state, rawDelta) => {
     const delta = frameDelta(rawDelta);
-    const material = materialRef.current;
-
-    if (!material) {
-      return;
-    }
 
     (material.uniforms.uPointer as THREE.IUniform<THREE.Vector2>).value.copy(
       cardPointer.pointer,
@@ -407,21 +408,12 @@ function CardFrame({
 
   return (
     <mesh
-      geometry={geometry}
+      geometry={CARD_GEOMETRY}
+      material={material}
       position={[0, 0, FRAME_CLEARANCE]}
       renderOrder={1}
       raycast={() => null}
-    >
-      <shaderMaterial
-        ref={materialRef}
-        uniforms={uniforms}
-        defines={CARD_DEFINES}
-        vertexShader={FRAME_VERTEX}
-        fragmentShader={FRAME_FRAGMENT}
-        transparent
-        depthWrite={false}
-      />
-    </mesh>
+    />
   );
 }
 
@@ -456,10 +448,6 @@ export function Card({
   });
   const cardRef = useRef<THREE.Mesh>(null);
   const cardInverse = useRef<THREE.Matrix4>(new THREE.Matrix4());
-  const geometry = useMemo(
-    () => new RoundedPlaneGeometry(CARD_WIDTH, CARD_HEIGHT, CARD_RADIUS),
-    [],
-  );
 
   const tiltLimit = THREE.MathUtils.degToRad(maxTilt);
 
@@ -560,7 +548,9 @@ export function Card({
     <group ref={group}>
       <mesh
         ref={cardRef}
-        geometry={geometry}
+        geometry={CARD_GEOMETRY}
+        material={sharedWindowMaterial()}
+        renderOrder={-2}
         onPointerOver={() => {
           hovered.current = true;
           invalidate();
@@ -570,26 +560,23 @@ export function Card({
           invalidate();
         }}
         onPointerMove={onPointerMove}
-      >
-        <MeshPortalMaterial blur={0} resolution={512}>
-          <color attach="background" args={["#000000"]} />
-          <PhotoLayer
-            open={open}
-            settle={settle}
-            src={src}
-            texture={texture}
-            mask={mask}
-            relief={relief}
-            overscan={overscan}
-            holo={holo}
-            glareStrength={glareStrength}
-            glareSpread={glareSpread}
-            foilBandPeriod={foilBandPeriod}
-            foilBandContrast={foilBandContrast}
-            cardPointer={cardPointer.current}
-          />
-        </MeshPortalMaterial>
-      </mesh>
+      />
+
+      <PhotoLayer
+        open={open}
+        settle={settle}
+        src={src}
+        texture={texture}
+        mask={mask}
+        relief={relief}
+        overscan={overscan}
+        holo={holo}
+        glareStrength={glareStrength}
+        glareSpread={glareSpread}
+        foilBandPeriod={foilBandPeriod}
+        foilBandContrast={foilBandContrast}
+        cardPointer={cardPointer.current}
+      />
 
       <CardFrame
         open={open}
@@ -626,7 +613,12 @@ export function TradingCard({
 }: TradingCardProps) {
   return (
     <div className={`h-dvh w-full overflow-hidden ${className}`}>
-      <Canvas flat dpr={[1, 2]} camera={{ fov: 40, position: [0, 0, 6] }}>
+      <Canvas
+        flat
+        dpr={[1, 2]}
+        gl={{ stencil: true }}
+        camera={{ fov: 40, position: [0, 0, 6] }}
+      >
         <Card
           src={src}
           texture={texture}

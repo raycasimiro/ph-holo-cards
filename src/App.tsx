@@ -1,5 +1,4 @@
 import { OverlayScrollbars } from "overlayscrollbars";
-import { DebugOverlay, debugEnabled } from "./DebugOverlay";
 import { useEffect } from "react";
 import type { CardEntry } from "./CardGallery";
 import { CardGallery } from "./CardGallery";
@@ -171,7 +170,6 @@ function App() {
   return (
     <>
       <CardGallery cards={CARDS} />
-      {debugEnabled() && <DebugOverlay />}
     </>
   );
 }

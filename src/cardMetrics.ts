@@ -63,10 +63,6 @@ export function frameDelta(delta: number) {
   return Math.min(delta, MAX_FRAME_DELTA);
 }
 
-// Devices without hover (phones, tablets) show each grid tile as one
-// pre-composited image (photo + frame) and skip the hover shine layers.
-// Hover devices keep the separate full-size photo and frame, with the
-// photo's shine between them.
 export const USE_CARD_PREVIEW =
   typeof window !== "undefined" && !window.matchMedia("(hover: hover)").matches;
 

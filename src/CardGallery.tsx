@@ -19,17 +19,17 @@ import {
 import * as THREE from "three";
 import type { TileRect } from "./cardMetrics";
 import {
+  CANVAS_DPR,
   CARD_DEFAULTS,
   NO_MASK,
+  USE_CARD_PREVIEW,
   cardCameraDistance,
   frameDelta,
   tileToWorld,
-  CANVAS_DPR,
-  USE_CARD_PREVIEW,
 } from "./cardMetrics";
 import { cardModelLoader } from "./cardModelLoader";
 import { prepareFrameTextures, preparePhotoTextures } from "./cardTextures";
-import { PackIntro } from "./PackIntro";
+import { PackIntro, releasePackIntro } from "./PackIntro";
 import { Card } from "./TradingCard";
 
 function markTileImageDone(event: SyntheticEvent<HTMLImageElement>) {
@@ -39,8 +39,6 @@ function markTileImageDone(event: SyntheticEvent<HTMLImageElement>) {
     return;
   }
 
-  // Decode now, while the tile may still be hidden, so showing it later
-  // (e.g. when an intro card lands on it) doesn't decode on that frame.
   const image = event.currentTarget;
   const count = () => {
     const done = Number(tile.dataset.imagesDone ?? 0) + 1;
@@ -95,7 +93,6 @@ export interface CardMedal {
 export interface CardEntry {
   id: string;
   name?: string;
-  /** 600x840 photo + frame in one image, for the tiles on touch devices. */
   preview?: string;
   src: string;
   texture: string;
@@ -142,8 +139,6 @@ const STAT_CORNERS = {
   },
 };
 
-// The close button's three strokes, each a unit line placed by a transform so
-// the X can animate into the arrow: centre, angle, then length.
 const CLOSE_X = [
   "translate(22px, 22px) rotate(45deg) scaleX(14.14)",
   "translate(22px, 22px) rotate(-45deg) scaleX(14.14)",
@@ -155,7 +150,6 @@ const BACK_ARROW = [
   "translate(22px, 22px) rotate(0deg) scaleX(14)",
 ];
 
-/** Stagger index for the panel's fade-up on open (see .panel-rise). */
 function rise(index: number) {
   return { "--rise-index": index } as CSSProperties;
 }
@@ -564,6 +558,16 @@ function useScrollLock(locked: boolean) {
 
 const DISMISS_MS = 320;
 
+const DROP_MS = 380;
+const DROP_EASE_TAP = "cubic-bezier(0.5, 0, 0.75, 0)";
+const DROP_EASE_SWIPE = "cubic-bezier(0.2, 0.6, 0.4, 1)";
+const HOME_MS = 320;
+const HOME_EASE = "cubic-bezier(0.2, 0, 0, 1)";
+const SWIPE_CLOSE_PX = 110;
+const SWIPE_CLOSE_SPEED = 0.6;
+const FLICK_MAX_PAUSE_MS = 80;
+const TEXT_BACK_DELAY_MS = 250;
+
 function isMobileViewer() {
   return window.matchMedia("(width < 48rem)").matches;
 }
@@ -582,6 +586,10 @@ export function CardGallery({
   const [rect, setRect] = useState<TileRect | null>(null);
   const [open, setOpen] = useState(false);
   const [dismissing, setDismissing] = useState(false);
+  const [textHeld, setTextHeld] = useState(false);
+  const [returning, setReturning] = useState(false);
+  const textHeldTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(textHeldTimer.current), []);
   const [ready, setReady] = useState(false);
   const [pinching, setPinching] = useState(false);
   const invalidateRef = useRef<(() => void) | null>(null);
@@ -592,8 +600,6 @@ export function CardGallery({
   const [mobile, setMobile] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [inspectKey, setInspectKey] = useState(0);
-  // Kept out of React state: re-rendering the whole grid on every landing
-  // cost frames mid-flyout. Landed tiles are shown straight on the element.
   const landed = useRef(new Set<string>());
   const tiles = useRef(new Map<string, HTMLButtonElement>());
   const glowRef = useRef<HTMLDivElement>(null);
@@ -602,6 +608,8 @@ export function CardGallery({
   const contentRef = useRef<HTMLDivElement>(null);
   const inspectRef = useRef<HTMLDivElement>(null);
   const flatRef = useRef<HTMLButtonElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const tintRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -673,6 +681,10 @@ export function CardGallery({
   };
 
   const activate = (card: CardEntry) => {
+    if (mobile && dismissing && card.id === activeId) {
+      return;
+    }
+
     if (card.id === activeId) {
       setQueued(null);
       setDismissing(false);
@@ -728,6 +740,13 @@ export function CardGallery({
 
   const exitInspect = () => {
     setInspecting(false);
+    setReturning(true);
+    setTextHeld(true);
+    window.clearTimeout(textHeldTimer.current);
+    textHeldTimer.current = window.setTimeout(
+      () => setTextHeld(false),
+      prefersReducedMotion() ? 0 : TEXT_BACK_DELAY_MS,
+    );
   };
 
   const endInspect = useCallback(() => {
@@ -738,17 +757,55 @@ export function CardGallery({
     panStartRef.current = null;
   }, []);
 
-  const collapse = () => {
+  const dropOut = (fromSwipe: boolean) => {
+    const group = groupRef.current;
+    const tint = tintRef.current;
+    const scroller = contentRef.current;
+
+    const ease = fromSwipe ? DROP_EASE_SWIPE : DROP_EASE_TAP;
+
+    if (group) {
+      const distance = window.innerHeight + (scroller?.scrollTop ?? 0) + 40;
+      group.style.transition = `transform ${DROP_MS}ms ${ease}`;
+      group.style.transform = `translateY(${distance}px)`;
+    }
+    if (tint) {
+      tint.style.transition = `opacity ${DROP_MS}ms ${ease}`;
+      tint.style.opacity = "0";
+    }
+  };
+
+  const collapse = (fromSwipe = false) => {
     if (!activeId) {
       return;
     }
 
-    setRect(measure(activeId) ?? rect);
-    setDismissing(isMobileViewer());
+    if (mobile) {
+      window.clearTimeout(textHeldTimer.current);
+      setRect(null);
+      setReady(false);
+      if (!prefersReducedMotion()) {
+        dropOut(fromSwipe);
+      }
+    } else {
+      setRect(measure(activeId) ?? rect);
+    }
+
+    setDismissing(mobile || isMobileViewer());
     setOpen(false);
   };
+  const collapseRef = useRef(collapse);
+  collapseRef.current = collapse;
 
   const finish = useCallback(() => {
+    window.clearTimeout(textHeldTimer.current);
+    setTextHeld(false);
+    setReturning(false);
+    for (const element of [groupRef.current, tintRef.current]) {
+      element?.style.removeProperty("transform");
+      element?.style.removeProperty("opacity");
+      element?.style.removeProperty("transition");
+    }
     setDismissing(false);
     setActiveId(null);
     setRect(null);
@@ -766,11 +823,138 @@ export function CardGallery({
 
     const timer = window.setTimeout(
       finish,
-      prefersReducedMotion() ? 0 : DISMISS_MS * 3,
+      prefersReducedMotion() ? 0 : mobile ? DROP_MS + 40 : DISMISS_MS * 3,
     );
 
     return () => window.clearTimeout(timer);
-  }, [dismissing, finish]);
+  }, [dismissing, finish, mobile]);
+
+  useEffect(() => {
+    const scroller = contentRef.current;
+
+    if (!activeId || !mobile || !open || inspecting || !scroller) {
+      return;
+    }
+
+    let startX = 0;
+    let startY = 0;
+    let atTop = false;
+    let decided = false;
+    let dragging = false;
+    let distance = 0;
+    let lastY = 0;
+    let lastTime = 0;
+    let speed = 0;
+
+    const parts = () => ({
+      group: groupRef.current,
+      flat: flatRef.current,
+      panel: panelRef.current,
+      tint: tintRef.current,
+    });
+
+    const apply = (d: number) => {
+      const { group, flat, panel, tint } = parts();
+      if (group) group.style.transform = `translateY(${d}px)`;
+      if (flat) {
+        flat.style.transformOrigin = "50% 0";
+        flat.style.transform = `scale(${1 - Math.min(d / 600, 1) * 0.1})`;
+      }
+      if (panel) panel.style.opacity = `${1 - Math.min(d / 220, 1) * 0.8}`;
+      if (tint) tint.style.opacity = `${1 - Math.min(d / 500, 1) * 0.7}`;
+    };
+
+    const setTransitions = (value: string) => {
+      const { group, flat, panel, tint } = parts();
+      for (const element of [group, flat, panel, tint]) {
+        if (element) element.style.transition = value;
+      }
+    };
+
+    const springBack = () => {
+      dragging = false;
+      setTransitions(
+        `transform ${HOME_MS}ms ${HOME_EASE}, opacity ${HOME_MS}ms ${HOME_EASE}`,
+      );
+      const { group, flat, panel, tint } = parts();
+      group?.style.removeProperty("transform");
+      flat?.style.removeProperty("transform");
+      panel?.style.removeProperty("opacity");
+      tint?.style.removeProperty("opacity");
+    };
+
+    const onStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        if (dragging) springBack();
+        decided = true;
+        return;
+      }
+      const touch = event.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      lastY = startY;
+      lastTime = event.timeStamp;
+      speed = 0;
+      distance = 0;
+      atTop = scroller.scrollTop <= 0;
+      decided = false;
+      dragging = false;
+    };
+
+    const onMove = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      if (!touch) return;
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+
+      if (!decided) {
+        if (atTop && dy > 0) event.preventDefault();
+        if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+        decided = true;
+        dragging = atTop && dy > 0 && Math.abs(dy) > Math.abs(dx);
+        if (dragging) setTransitions("none");
+      }
+      if (!dragging) return;
+
+      event.preventDefault();
+      const elapsed = event.timeStamp - lastTime;
+      if (elapsed > 0) speed = (touch.clientY - lastY) / elapsed;
+      lastY = touch.clientY;
+      lastTime = event.timeStamp;
+      distance = Math.max(0, dy);
+      apply(distance);
+    };
+
+    const onEnd = (event: TouchEvent) => {
+      if (!dragging) return;
+
+      const releaseSpeed =
+        event.timeStamp - lastTime > FLICK_MAX_PAUSE_MS ? 0 : speed;
+      if (distance > SWIPE_CLOSE_PX || releaseSpeed > SWIPE_CLOSE_SPEED) {
+        dragging = false;
+        collapseRef.current(true);
+        return;
+      }
+
+      springBack();
+    };
+
+    const onCancel = () => {
+      if (dragging) springBack();
+    };
+
+    scroller.addEventListener("touchstart", onStart, { passive: true });
+    scroller.addEventListener("touchmove", onMove, { passive: false });
+    scroller.addEventListener("touchend", onEnd);
+    scroller.addEventListener("touchcancel", onCancel);
+
+    return () => {
+      scroller.removeEventListener("touchstart", onStart);
+      scroller.removeEventListener("touchmove", onMove);
+      scroller.removeEventListener("touchend", onEnd);
+      scroller.removeEventListener("touchcancel", onCancel);
+    };
+  }, [activeId, mobile, open, inspecting]);
 
   useEffect(() => {
     if (activeId || !queued) {
@@ -921,28 +1105,39 @@ export function CardGallery({
     }
   }, []);
 
+  const introPlayed = useRef(false);
+
   const onIntroDone = useCallback(() => {
+    introPlayed.current = true;
     setIntro(false);
   }, []);
 
+  useEffect(() => {
+    if (!intro && introPlayed.current) {
+      introPlayed.current = false;
+      releasePackIntro();
+    }
+  }, [intro]);
+
   const active = cards.find((card) => card.id === activeId) ?? null;
   const shown = (open || dismissing) && (mobile || ready) ? "true" : "false";
-  const slide: CSSProperties = dismissing
-    ? {
-        transform: "translateX(-12%)",
-        transition: `transform ${DISMISS_MS}ms ease-in`,
-      }
-    : {};
+  const leaving = mobile && dismissing;
+  const present = leaving ? "false" : shown;
+  const slide: CSSProperties =
+    dismissing && !mobile
+      ? {
+          transform: "translateX(-12%)",
+          transition: `transform ${DISMISS_MS}ms ease-in`,
+        }
+      : {};
 
   return (
     <div className={className}>
       <div
         className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)] transition-[filter] ease-out data-[dimmed=true]:blur-[4px] motion-reduce:transition-none"
-        // On phones the blur starts clearing as soon as the modal starts
-        // closing, and quickly, instead of after the tint has faded out.
         data-dimmed={mobile && dismissing ? "false" : shown}
         style={{
-          transitionDuration: `${mobile && dismissing ? 150 : flightSmoothing * 1000}ms`,
+          transitionDuration: `${mobile && dismissing ? DROP_MS : flightSmoothing * 1000}ms`,
         }}
         onPointerMove={(event) => {
           if (event.pointerType !== "mouse") return;
@@ -976,10 +1171,6 @@ export function CardGallery({
               onFocus={() => setWarm(card)}
             >
               {USE_CARD_PREVIEW && card.preview ? (
-                // One image instead of photo + frame + six masked, blended
-                // shine layers: drawing those for the first time when an
-                // intro card landed cost frames on iPhone. The shine only
-                // shows on hover anyway.
                 <img
                   className="card-tile-image absolute inset-0 block w-full h-full"
                   src={card.preview}
@@ -1024,22 +1215,25 @@ export function CardGallery({
       </div>
 
       {!intro && (
-        <footer className="flex flex-col items-center gap-1 text-center text-xs sm:text-sm text-white/50 sm:pt-0 pt-5 pb-10 sm:pb-20">
-          <img
-            src={`${import.meta.env.BASE_URL}raycasimiro.svg`}
-            alt="Ray Casimiro logo"
-            className="mb-3 h-10 w-auto opacity-50"
-            draggable={false}
-          />
-          <p>A passion project by Ray Casimiro</p>
+        <footer className="flex flex-col items-center gap-1 text-center text-sm text-white/50 sm:pt-0 pt-5 pb-10 sm:pb-20">
           <a
             href="https://www.raycasimiro.com/?utm_source=team-pinas-holo-cards&utm_medium=footer"
             target="_blank"
             rel="noopener"
-            className="text-white/50 underline transition-colors hover:text-white"
+            className="group flex flex-col items-center text-white/50 no-underline transition-colors hover:text-white"
           >
-            raycasimiro.com
+            <img
+              src={`${import.meta.env.BASE_URL}raycasimiro.svg`}
+              alt=""
+              className="mb-2 h-6 w-auto opacity-50 transition-opacity group-hover:opacity-100"
+              draggable={false}
+            />
+            <span>A fun project by raycasimiro.com</span>
           </a>
+          <p className="max-w-xs text-[0.6875rem] sm:text-xs text-white/35">
+            Unofficial fan project. Not affiliated with or endorsed by the
+            athletes or any sports organization.
+          </p>
         </footer>
       )}
 
@@ -1064,7 +1258,7 @@ export function CardGallery({
         }}
         style={{
           top: active ? overlayTop : 0,
-          ...(dismissing
+          ...(dismissing && !mobile
             ? {
                 opacity: 0,
                 transition: `opacity ${DISMISS_MS}ms ease-in`,
@@ -1073,25 +1267,27 @@ export function CardGallery({
         }}
       >
         <div
+          ref={tintRef}
           className="absolute inset-x-0 -top-40 -bottom-40 bg-black/85 pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none"
-          data-visible={shown}
+          data-visible={present}
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
 
         <div
           ref={glowRef}
           className="absolute inset-0 mix-blend-screen pointer-events-none opacity-0 data-[visible=true]:opacity-100 transition-opacity ease-out will-change-[opacity] motion-reduce:transition-none [background:radial-gradient(circle_at_calc(var(--glow-cx,50%)+var(--tilt-x,0)*18%)_calc(var(--glow-cy,50%)-var(--tilt-y,0)*18%),rgba(255,150,235,0.18)_0%,rgba(240,120,220,0.08)_22%,rgba(220,90,200,0.05)_45%,transparent_100%)]"
-          data-visible={shown}
+          data-visible={present}
           style={{ transitionDuration: `${flightSmoothing * 1000}ms` }}
         />
 
         <Canvas
           flat
           dpr={CANVAS_DPR}
+          gl={{ stencil: true }}
           camera={{ fov: 40, position: [0, 0, 6] }}
           frameloop={active ? "demand" : "never"}
           onPointerMissed={
-            mobile ? (inspecting ? exitInspect : undefined) : collapse
+            mobile ? (inspecting ? exitInspect : undefined) : () => collapse()
           }
           style={{
             position: "absolute",
@@ -1165,7 +1361,7 @@ export function CardGallery({
 
         <div
           ref={contentRef}
-          className="absolute inset-0 no-scrollbar md:pointer-events-none max-md:overflow-y-auto max-md:overflow-x-hidden max-md:overscroll-contain max-md:[touch-action:pan-y]"
+          className="absolute inset-0 no-scrollbar md:pointer-events-none max-md:overflow-y-auto max-md:overflow-x-hidden max-md:overscroll-none max-md:[touch-action:pan-y]"
           style={
             mobile && inspecting
               ? { overflow: "hidden", pointerEvents: "none" }
@@ -1175,6 +1371,7 @@ export function CardGallery({
           {active && (
             <>
               <div
+                ref={groupRef}
                 className="group absolute inset-x-0 top-0 h-dvh grid items-center gap-10 py-[clamp(1rem,4vh,3rem)] px-[clamp(1rem,5vw,4rem)] pointer-events-none grid-cols-[auto_var(--panel-width)] justify-center max-md:h-auto max-md:min-h-[calc(100lvh+1px)] max-md:grid-cols-1 max-md:grid-rows-none max-md:content-start max-md:justify-stretch max-md:items-start max-md:gap-10 max-md:pt-10 max-md:px-5 max-md:pb-32"
                 data-visible={shown}
                 style={{
@@ -1223,16 +1420,18 @@ export function CardGallery({
                 </div>
                 <aside
                   ref={panelRef}
+                  data-hidden={mobile && (inspecting || textHeld)}
+                  data-returning={returning}
                   style={
-                    mobile && inspecting
+                    mobile && (inspecting || textHeld)
                       ? { opacity: 0, pointerEvents: "none" }
                       : undefined
                   }
-                  className="no-scrollbar text-[#f3f0ea] font-['Inter',system-ui,sans-serif] flex flex-col max-md:justify-start justify-between gap-10 h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0 max-md:overflow-visible max-md:[mask-image:none]"
+                  className="no-scrollbar text-[#f3f0ea] flex flex-col max-md:justify-start justify-between gap-10 h-(--column-height) overflow-y-auto group-data-[visible=true]:pointer-events-auto [touch-action:pan-y] overscroll-contain opacity-0 group-data-[visible=true]:opacity-100 transition-opacity ease-out motion-reduce:transition-none mask-[linear-gradient(to_bottom,transparent_0%,black_calc(var(--fade-size,3rem)*var(--fade-top,0)),black_calc(100%-var(--fade-size,3rem)*var(--fade-bottom,0)),transparent_100%)] max-md:h-auto max-md:min-h-0 max-md:justify-self-stretch max-md:min-w-0 max-md:overflow-visible max-md:[mask-image:none]"
                 >
                   <div className="flex flex-col gap-3.5">
                     <h2
-                      className="panel-rise m-0 font-['Archivo','Inter',system-ui,sans-serif] [font-stretch:125%] text-[clamp(1.75rem,2.5vw,2.25rem)] font-black uppercase leading-[0.95] tracking-[-0.02em] text-[#f6f3ee]"
+                      className="panel-rise m-0 font-['Archivo',var(--font-sans)] text-[clamp(1.75rem,2.5vw,2.25rem)] font-black uppercase leading-[0.95] tracking-[-0.02em] text-[#f6f3ee]"
                       style={rise(0)}
                     >
                       {active.name ?? active.id}
@@ -1331,9 +1530,9 @@ export function CardGallery({
               aria-label={
                 mobile && inspecting ? "Back to card details" : "Close"
               }
-              onClick={mobile && inspecting ? exitInspect : collapse}
-              className="group/close absolute top-[clamp(1rem,3vh,2rem)] right-[clamp(1rem,3vw,2rem)] z-40 grid md:hidden place-items-center size-11 rounded-full text-white bg-transparent cursor-pointer opacity-0 pointer-events-none data-[visible=true]:opacity-100 data-[visible=true]:pointer-events-auto transition-[opacity,background-color] ease-out hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none"
-              data-visible={shown}
+              onClick={mobile && inspecting ? exitInspect : () => collapse()}
+              className="absolute top-[clamp(1rem,3vh,2rem)] left-[clamp(1rem,3vw,2rem)] z-40 grid md:hidden place-items-center size-11 rounded-full text-white bg-transparent cursor-pointer opacity-0 pointer-events-none data-[visible=true]:opacity-100 data-[visible=true]:pointer-events-auto transition-[opacity,background-color] ease-out hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white motion-reduce:transition-none"
+              data-visible={present}
               style={{
                 transitionDuration: `${flightSmoothing * 1000}ms`,
                 ...slide,
@@ -1347,16 +1546,6 @@ export function CardGallery({
                 strokeLinecap="round"
                 aria-hidden="true"
               >
-                <circle
-                  cx="22"
-                  cy="22"
-                  r="21.5"
-                  strokeWidth={1}
-                  className="opacity-80 transition-opacity group-hover/close:opacity-100"
-                />
-                {/* X morphs into a back arrow in the mobile 3D view: the X's
-                    two strokes shorten and slide left into the arrowhead,
-                    and the shaft grows out of the middle. */}
                 {(mobile && inspecting ? BACK_ARROW : CLOSE_X).map(
                   (stroke, index) => (
                     <line
