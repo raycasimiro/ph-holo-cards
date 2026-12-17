@@ -4,11 +4,15 @@ import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import glsl from "vite-plugin-glsl";
 
-const base = process.env.VERCEL ? "/" : "/ph-holo-cards/";
+const onGitHubPages = process.env.GITHUB_ACTIONS === "true";
 
-const siteUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
-  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}/`
-  : "https://raycasimiro.github.io/ph-holo-cards/";
+const base = onGitHubPages ? "/ph-holo-cards/" : "/";
+
+const siteUrl =
+  process.env.SITE_URL ??
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}/`
+    : "https://raycasimiro.github.io/ph-holo-cards/");
 
 function siteUrlPlugin(): Plugin {
   return {
