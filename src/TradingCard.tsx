@@ -595,9 +595,9 @@ export function Card({
 }
 
 export function TradingCard({
-  src = "/images/manny-pacquiao/mesh.glb",
-  texture = "/images/manny-pacquiao/texture.webp",
-  frame = "/images/manny-pacquiao/frame.webp",
+  src = `${import.meta.env.BASE_URL}images/manny-pacquiao/mesh.glb`,
+  texture = `${import.meta.env.BASE_URL}images/manny-pacquiao/texture.webp`,
+  frame = `${import.meta.env.BASE_URL}images/manny-pacquiao/frame.webp`,
   mask,
   frameMask,
   relief = CARD_DEFAULTS.relief,

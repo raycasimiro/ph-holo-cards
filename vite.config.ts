@@ -10,9 +10,9 @@ const base = onGitHubPages ? "/ph-holo-cards/" : "/";
 
 const siteUrl =
   process.env.SITE_URL ??
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}/`
-    : "https://raycasimiro.github.io/ph-holo-cards/");
+  (onGitHubPages
+    ? "https://raycasimiro.github.io/ph-holo-cards/"
+    : "https://pinastcg.raycasimiro.com/");
 
 function siteUrlPlugin(): Plugin {
   return {
