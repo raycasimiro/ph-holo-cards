@@ -30,3 +30,56 @@ export function countOpenedPack() {
   openedPackCounted = true;
   return requestPackTotal("POST");
 }
+
+const WATCH_INTERVAL_MS = 5000;
+const WATCH_CHECK_LIMIT = 24;
+
+export function watchPackTotal(onTotal: (total: number) => void) {
+  let checksLeft = WATCH_CHECK_LIMIT;
+  let timer = 0;
+  let stopped = false;
+
+  const check = () => {
+    if (stopped || checksLeft <= 0) {
+      return;
+    }
+    checksLeft -= 1;
+    readPackTotal().then(
+      (total) => {
+        if (!stopped) {
+          onTotal(total);
+        }
+      },
+      () => {},
+    );
+  };
+
+  const schedule = () => {
+    window.clearInterval(timer);
+    if (document.visibilityState !== "visible" || checksLeft <= 0) {
+      return;
+    }
+    timer = window.setInterval(() => {
+      check();
+      if (checksLeft <= 0) {
+        window.clearInterval(timer);
+      }
+    }, WATCH_INTERVAL_MS);
+  };
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") {
+      check();
+    }
+    schedule();
+  };
+
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  schedule();
+
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+}

@@ -7,7 +7,7 @@ import {
 } from "@react-three/drei";
 import type { ThreeEvent } from "@react-three/fiber";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import type { CSSProperties, RefObject } from "react";
+import type { RefObject } from "react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { CardEntry } from "./CardGallery";
@@ -22,7 +22,7 @@ import {
   USE_CARD_PREVIEW,
 } from "./cardMetrics";
 import { BURST_PACK_WIDTH, createPackBurst } from "./packBurst";
-import { countOpenedPack, readPackTotal } from "./packCounter";
+import { countOpenedPack, readPackTotal, watchPackTotal } from "./packCounter";
 
 const PACK_URL = `${import.meta.env.BASE_URL}card-pack.glb`;
 const PACK_ART_URL = `${import.meta.env.BASE_URL}pack-cover.webp`;
@@ -390,7 +390,6 @@ interface PackIntroProps {
 
 export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
   const [pageTop] = useState(() => window.scrollY);
-  const [viewHeight, setViewHeight] = useState(() => window.innerHeight);
   const control = useRef<IntroControl>({ autoTear: false });
   const [ready, setReady] = useState(false);
   const [filesDone, setFilesDone] = useState(0);
@@ -484,6 +483,13 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!revealed || opened) {
+      return;
+    }
+    return watchPackTotal(setPackTotal);
+  }, [revealed, opened]);
+
   const onPackOpened = () => {
     setOpened(true);
     const counted = countOpenedPack();
@@ -493,25 +499,10 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
     }
   };
 
-  useEffect(() => {
-    const syncViewHeight = () => setViewHeight(window.innerHeight);
-    window.addEventListener("resize", syncViewHeight);
-    window.visualViewport?.addEventListener("resize", syncViewHeight);
-    return () => {
-      window.removeEventListener("resize", syncViewHeight);
-      window.visualViewport?.removeEventListener("resize", syncViewHeight);
-    };
-  }, []);
-
   return (
     <div
       className="absolute inset-x-0 h-lvh z-50 touch-none select-none overscroll-contain"
-      style={
-        {
-          top: pageTop,
-          "--view-h": `min(${viewHeight}px, 100lvh)`,
-        } as CSSProperties
-      }
+      style={{ top: pageTop }}
     >
       <Canvas
         flat
@@ -573,9 +564,9 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
         </div>
       </div>
       {revealed && packTotal !== null && packTotal > 0 && (
-        <p className="pointer-events-none absolute inset-x-0 z-1 m-0 text-center text-xs sm:text-sm text-white/70 tabular-nums top-[calc(var(--view-h)*0.54+min(var(--view-h)*0.25,51.5vw)+4rem)] max-md:top-[calc(var(--view-h)*0.54+min(var(--view-h)*0.29,61.5vw)+4rem)]">
+        <p className="pointer-events-none absolute inset-x-0 z-1 m-0 text-center text-xs sm:text-sm text-white/70 tabular-nums top-8">
           <span
-            className="glass-panel inline-flex items-center gap-2.25 pl-2 pr-3 py-1.5 transition-opacity duration-300 ease-out"
+            className="glass-panel inline-flex items-center gap-1 pl-2 pr-3 py-1.5 transition-opacity duration-300 ease-out"
             style={{
               opacity: opened ? 0 : 1,
               transitionDelay: opened ? `${PACK_TOTAL_FADE_DELAY_MS}ms` : "0ms",

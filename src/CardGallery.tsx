@@ -1134,7 +1134,7 @@ export function CardGallery({
   return (
     <div className={className}>
       <div
-        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) py-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)] transition-[filter] ease-out data-[dimmed=true]:blur-[4px] motion-reduce:transition-none"
+        className="card-grid grid content-start grid-cols-2 md:grid-cols-3 gap-(--gap) pt-(--pad-x) pb-(--gap) px-(--pad-x) max-w-7xl mx-auto sm:my-(--gap) sm:w-[calc(100%-3rem)] transition-[filter] ease-out data-[dimmed=true]:blur-[4px] motion-reduce:transition-none"
         data-dimmed={mobile && dismissing ? "false" : shown}
         style={{
           transitionDuration: `${mobile && dismissing ? DROP_MS : flightSmoothing * 1000}ms`,
