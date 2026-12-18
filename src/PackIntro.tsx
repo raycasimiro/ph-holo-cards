@@ -575,7 +575,7 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
       {revealed && packTotal !== null && packTotal > 0 && (
         <p className="pointer-events-none absolute inset-x-0 z-1 m-0 text-center text-xs sm:text-sm text-white/70 tabular-nums top-[calc(var(--view-h)*0.54+min(var(--view-h)*0.25,51.5vw)+4rem)] max-md:top-[calc(var(--view-h)*0.54+min(var(--view-h)*0.29,61.5vw)+4rem)]">
           <span
-            className="glass-panel inline-flex items-center gap-2 pl-2 pr-3 py-1.5 transition-opacity duration-300 ease-out"
+            className="glass-panel inline-flex items-center gap-2.25 pl-2 pr-3 py-1.5 transition-opacity duration-300 ease-out"
             style={{
               opacity: opened ? 0 : 1,
               transitionDelay: opened ? `${PACK_TOTAL_FADE_DELAY_MS}ms` : "0ms",
@@ -597,32 +597,10 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
                   className="tabular-nums"
                 />
               </span>{" "}
-              {packTotal === 1 ? "pack" : "packs"} ripped worldwide
+              {packTotal === 1 ? "pack" : "packs"} ripped around the globe
             </span>
           </span>
         </p>
-      )}
-      {revealed && (
-        <div
-          className="pointer-events-none absolute inset-x-0 z-1 flex justify-center top-[calc(var(--view-h)-max(2.5rem,env(safe-area-inset-bottom)+1rem))] max-md:top-[calc(var(--view-h)-max(1rem,env(safe-area-inset-bottom)+1rem))] -translate-y-full transition-opacity duration-300 ease-out"
-          style={{ opacity: opened ? 0 : 1 }}
-        >
-          <a
-            href="https://www.raycasimiro.com/?utm_source=team-pinas-holo-cards&utm_medium=intro"
-            target="_blank"
-            rel="noopener"
-            className={`group flex items-center ${
-              opened ? "" : "pointer-events-auto"
-            }`}
-          >
-            <img
-              src={`${import.meta.env.BASE_URL}raycasimiro.svg`}
-              alt="raycasimiro.com"
-              className="h-4 sm:h-6 w-auto opacity-60 transition-opacity group-hover:opacity-100"
-              draggable={false}
-            />
-          </a>
-        </div>
       )}
       {promptingSound && (
         <div className="absolute inset-0 z-2 grid place-items-center p-6">
