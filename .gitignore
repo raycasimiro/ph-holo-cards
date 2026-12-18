@@ -22,3 +22,6 @@ dist-ssr
 *.sw?
 
 Claude outputs/
+
+.wrangler/
+.dev.vars*

@@ -1228,7 +1228,7 @@ export function CardGallery({
               className="mb-2 h-6 w-auto opacity-50 transition-opacity group-hover:opacity-100"
               draggable={false}
             />
-            <span>A fun project by raycasimiro.com</span>
+            <span>raycasimiro.com</span>
           </a>
           <p className="max-w-xs text-[0.6875rem] sm:text-xs text-white/35">
             Unofficial fan project. Not affiliated with or endorsed by the

@@ -2,7 +2,16 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "teampilipinastcg",
   "compatibility_date": "2026-12-17",
+  "main": "./worker/index.ts",
   "assets": {
-    "directory": "./dist",
+    "run_worker_first": ["/api/*"],
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pinastcg",
+      "database_id": "0fd8db2a-598f-4a14-ab00-7e7405915fe9",
+      "migrations_dir": "migrations",
+    },
+  ],
 }

@@ -1,3 +1,4 @@
+import NumberFlow from "@number-flow/react";
 import {
   Environment,
   Lightformer,
@@ -21,6 +22,7 @@ import {
   USE_CARD_PREVIEW,
 } from "./cardMetrics";
 import { BURST_PACK_WIDTH, createPackBurst } from "./packBurst";
+import { countOpenedPack, readPackTotal } from "./packCounter";
 
 const PACK_URL = `${import.meta.env.BASE_URL}card-pack.glb`;
 const PACK_ART_URL = `${import.meta.env.BASE_URL}pack-cover.webp`;
@@ -93,6 +95,7 @@ const BURST_FADE_END = 1.3;
 const PACK_SHARE_OF_VIEW_HEIGHT = 0.5;
 
 const OVERSCAN_PX = 160;
+const PACK_TOTAL_FADE_DELAY_MS = 1400;
 const PACK_MAX_SHARE_OF_VIEW_WIDTH = 0.72;
 const PHONE_MAX_WIDTH_PX = 768;
 const PHONE_PACK_SHARE_OF_VIEW_HEIGHT = 0.58;
@@ -393,6 +396,7 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
   const [filesDone, setFilesDone] = useState(0);
   const [processed, setProcessed] = useState(0);
   const [opened, setOpened] = useState(false);
+  const [packTotal, setPackTotal] = useState<number | null>(null);
   const sounds = useMemo(createSounds, []);
   const [askSound, setAskSound] = useState(
     () => window.matchMedia("(pointer: coarse)").matches,
@@ -466,6 +470,30 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
   }, [onDone, revealed, promptingSound]);
 
   useEffect(() => {
+    let cancelled = false;
+    readPackTotal().then(
+      (total) => {
+        if (!cancelled) {
+          setPackTotal(total);
+        }
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const onPackOpened = () => {
+    setOpened(true);
+    const counted = countOpenedPack();
+    if (counted) {
+      setPackTotal((total) => (total === null ? null : total + 1));
+      counted.then(setPackTotal, () => {});
+    }
+  };
+
+  useEffect(() => {
     const syncViewHeight = () => setViewHeight(window.innerHeight);
     window.addEventListener("resize", syncViewHeight);
     window.visualViewport?.addEventListener("resize", syncViewHeight);
@@ -508,7 +536,7 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
             onDone={onDone}
             onProcessed={setProcessed}
             onReady={() => setReady(true)}
-            onOpened={() => setOpened(true)}
+            onOpened={onPackOpened}
           />
         </Suspense>
       </Canvas>
@@ -544,6 +572,36 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
           {percent}%
         </div>
       </div>
+      {revealed && packTotal !== null && packTotal > 0 && (
+        <p className="pointer-events-none absolute inset-x-0 z-1 m-0 text-center text-xs sm:text-sm text-white/70 tabular-nums top-[calc(var(--view-h)*0.54+min(var(--view-h)*0.25,51.5vw)+4rem)] max-md:top-[calc(var(--view-h)*0.54+min(var(--view-h)*0.29,61.5vw)+4rem)]">
+          <span
+            className="glass-panel inline-flex items-center gap-2 pl-2 pr-3 py-1.5 transition-opacity duration-300 ease-out"
+            style={{
+              opacity: opened ? 0 : 1,
+              transitionDelay: opened ? `${PACK_TOTAL_FADE_DELAY_MS}ms` : "0ms",
+            }}
+          >
+            <svg
+              viewBox="0 0 256 256"
+              fill="currentColor"
+              aria-hidden="true"
+              className="size-[1.15em] shrink-0"
+            >
+              <path d="M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm87.62,96H175.79C174,83.49,159.94,57.67,148.41,42.4A88.19,88.19,0,0,1,215.63,120ZM96.23,136h63.54c-2.31,41.61-22.23,67.11-31.77,77C118.45,203.1,98.54,177.6,96.23,136Zm0-16C98.54,78.39,118.46,52.89,128,43c9.55,9.93,29.46,35.43,31.77,77Zm11.36-77.6C96.06,57.67,82,83.49,80.21,120H40.37A88.19,88.19,0,0,1,107.59,42.4ZM40.37,136H80.21c1.82,36.51,15.85,62.33,27.38,77.6A88.19,88.19,0,0,1,40.37,136Zm108,77.6c11.53-15.27,25.56-41.09,27.38-77.6h39.84A88.19,88.19,0,0,1,148.41,213.6Z" />
+            </svg>
+            <span>
+              <span className="font-semibold text-white">
+                <NumberFlow
+                  value={packTotal}
+                  locales="en-US"
+                  className="tabular-nums"
+                />
+              </span>{" "}
+              {packTotal === 1 ? "pack" : "packs"} ripped worldwide
+            </span>
+          </span>
+        </p>
+      )}
       {revealed && (
         <div
           className="pointer-events-none absolute inset-x-0 z-1 flex justify-center top-[calc(var(--view-h)-max(2.5rem,env(safe-area-inset-bottom)+1rem))] max-md:top-[calc(var(--view-h)-max(1rem,env(safe-area-inset-bottom)+1rem))] -translate-y-full transition-opacity duration-300 ease-out"
@@ -553,17 +611,16 @@ export function PackIntro({ cards, measure, onLand, onDone }: PackIntroProps) {
             href="https://www.raycasimiro.com/?utm_source=team-pinas-holo-cards&utm_medium=intro"
             target="_blank"
             rel="noopener"
-            className={`group flex items-center gap-2 text-xs sm:text-sm text-white/60 no-underline transition-colors hover:text-white ${
+            className={`group flex items-center ${
               opened ? "" : "pointer-events-auto"
             }`}
           >
             <img
               src={`${import.meta.env.BASE_URL}raycasimiro.svg`}
-              alt=""
+              alt="raycasimiro.com"
               className="h-4 sm:h-6 w-auto opacity-60 transition-opacity group-hover:opacity-100"
               draggable={false}
             />
-            raycasimiro.com
           </a>
         </div>
       )}

@@ -3,6 +3,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import glsl from "vite-plugin-glsl";
+import { cloudflare } from "@cloudflare/vite-plugin";
 
 const siteUrl = process.env.SITE_URL ?? "https://pinastcg.raycasimiro.com/";
 
@@ -20,5 +21,6 @@ export default defineConfig({
     tailwindcss(),
     glsl(),
     siteUrlPlugin(),
+    cloudflare(),
   ],
 });
